@@ -1,0 +1,126 @@
+# イラスト一括生成（Qwen-Image ローカル）。既にあるものはスキップ。
+# 使い方: C:\Users\hamuh\ComfyUI\.venv\Scripts\python.exe tools/gen_art.py [name ...]
+import json, os, subprocess, sys, pathlib, shutil
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+RAW = ROOT / 'assets' / 'raw'
+RAW.mkdir(parents=True, exist_ok=True)
+PY = r'C:\Users\hamuh\ComfyUI\.venv\Scripts\python.exe'
+SCRIPT = r'C:\Users\hamuh\.claude\skills\qwen-image\scripts\qwen_image.py'
+
+STYLE = ('Cute modern casual mobile game art, clean vector-like illustration with soft cel shading, '
+         'thick rounded dark-brown outlines, warm cheerful pastel palette, high quality, no text, no letters, no watermark.')
+ICON = ('A single isolated game icon centered in the frame with generous margin, slight 3/4 isometric view, '
+        'on a perfectly plain flat pure white background, no shadow on the background, no ground, no frame. ')
+
+SPECS = []
+def add(name, prompt, aspect='1:1'):
+    SPECS.append((name, prompt, aspect))
+
+add('title', 'Wide key visual for a cheerful board game about running shops in a cozy Japanese shopping town. '
+    'A lively shopping street at golden hour with colorful little shops, festival lanterns and banners without writing, '
+    'gold coins and banknotes fluttering in the air, a big pair of dice bouncing in the foreground, a rising stock chart arrow made of light in the sky, '
+    'a bank building with a clock tower in the distance. Bright, joyful, inviting. ' + STYLE, '16:9')
+add('bg_hidamari', 'Top-down aerial view map background of a cozy little town park: soft green lawns, flower beds, small trees, '
+    'tiny rooftops of houses scattered along the edges, a few stone paths, very soft and low-contrast so that game tiles can be placed on top, '
+    'the center area mostly open grass. ' + STYLE, '1:1')
+add('bg_bayside', 'Top-down aerial view map background of a sunny harbor town: turquoise sea around the edges with small boats and waves, '
+    'sandy beaches, docks and piers, a little lighthouse in a corner, the center is a calm open plaza with light paving, '
+    'very soft and low-contrast so that game tiles can be placed on top. ' + STYLE, '1:1')
+
+AV = [
+    ('av0', 'a cheerful calico cat shopkeeper wearing a red apron and holding a gold coin'),
+    ('av1', 'a friendly shiba inu dog merchant wearing a blue happi coat and holding a small abacus'),
+    ('av2', 'a cute white rabbit baker wearing a green apron and holding a loaf of bread'),
+    ('av3', 'a round brown bear wearing a yellow vest and holding a big money bag'),
+    ('av4', 'a clever orange fox in a tiny business suit holding a stock chart scroll'),
+    ('av5', 'a chubby penguin wearing a purple bow tie holding a shopping basket'),
+    ('av6', 'a tiny hamster wearing a pink scarf holding a sunflower seed like a coin'),
+    ('av7', 'a gentle panda wearing a teal shopkeeper headband holding a paper fan'),
+]
+for n, d in AV:
+    add(n, f'Bust-up portrait character icon of {d}, chibi proportions, big sparkling eyes, smiling, facing the viewer, '
+        'centered, on a perfectly plain flat pure white background. ' + STYLE)
+
+ICONS = {
+    'b_conv': 'a small bright convenience store building with a striped awning and glowing windows',
+    'b_gate': 'a small toll gate booth with a red and white striped barrier bar',
+    'b_live': 'a small live music hall building with a star-shaped marquee, speakers and a guitar sign',
+    'b_heli': 'a small rooftop heliport platform with a cute little yellow helicopter on it',
+    'b_shrine': 'a small Japanese shrine with a red torii gate and a lucky bell',
+    'b_izaka': 'a small Japanese izakaya tavern with red paper lanterns and a noren curtain',
+    'b_realty': 'a small real estate office with a house-shaped sign and keys',
+    's_bank': 'a grand cute bank building with columns and a gold coin emblem on top',
+    's_cardshop': 'a small card shop booth with fanned colorful playing cards on its roof',
+    's_stockshop': 'a small stock exchange office with an upward green arrow chart board on its roof',
+    's_event': 'a gift box with a big question mark ribbon, glowing with sparkles',
+    's_lucky': 'a shiny four-leaf clover with sparkles and a gold coin',
+    's_lot': 'an empty vacant lot with a wooden for-sale signboard (blank, no writing) and little grass tufts',
+    'm_sun': 'a round stamp-style emblem of a smiling sun, orange and gold',
+    'm_moon': 'a round stamp-style emblem of a sleepy crescent moon, indigo and silver',
+    'm_star': 'a round stamp-style emblem of a twinkling star, yellow and gold',
+    'm_flower': 'a round stamp-style emblem of a cherry blossom flower, pink',
+    # ひだまり商店街
+    'a_hidamari_a': 'a small bakery shop with croissants and bread in the window',
+    'a_hidamari_b': 'a small flower shop with buckets of colorful flowers in front',
+    'a_hidamari_c': 'a small cozy bookstore with stacked books and a reading lamp',
+    'a_hidamari_d': 'a small stationery shop with giant pencils and notebooks',
+    'a_hidamari_e': 'a small toy shop with a tin robot and a spinning top in the window',
+    'a_hidamari_f': 'a small greengrocer stall with crates of vegetables and fruits',
+    'a_hidamari_g': 'a small retro coffee shop with a coffee cup sign and a parfait in the window',
+    'a_hidamari_h': 'a small glittering accessories shop with gems and glass ornaments',
+    # みなと町ベイサイド
+    'a_bayside_a': 'a small fish market stall with a big tuna and crabs on ice',
+    'a_bayside_b': 'a small souvenir shop next to a little lighthouse',
+    'a_bayside_c': 'a small red brick warehouse shop',
+    'a_bayside_d': 'a small beach cafe with a parasol and a tropical drink',
+    'a_bayside_e': 'a small shipyard workshop with a crane and an anchor',
+    'a_bayside_f': 'a small amusement booth with a mini ferris wheel behind it',
+    'a_bayside_g': 'a small seaside hotel building with balconies and a palm tree',
+    'a_bayside_h': 'a small hilltop lighthouse cafe with a night-view terrace',
+    'a_bayside_i': 'a small market hall with fruit and spice stalls under a big roof',
+    'a_bayside_j': 'a small luxury cruise ship terminal with a white cruise ship',
+    # カード
+    'c_double': 'two cute white dice bouncing together with motion sparkles',
+    'c_slow': 'a wobbly sleepy dice with a snail on top',
+    'c_high': 'a fiery energetic dice with speed lines and a rocket flame',
+    'c_wild': 'a rainbow colored round rubber stamp',
+    'c_coupon': 'a cute shopping coupon ticket with a scissors dotted line and a percent symbol',
+    'c_bankx': 'a cute express train ticket with a gold bank building emblem',
+    'c_pick': 'a dice with all six faces showing, held by a little glove hand pointing',
+    'c_boom': 'a rising green chart arrow bursting out of a party popper',
+    'c_bonus': 'a cash register overflowing with coins and stars',
+    'c_close': 'a closed shop shutter with a sleepy moon and a lock',
+    'c_crash': 'a falling red chart arrow with a gossiping speech bubble',
+    'c_snail': 'a cute snail wearing a wizard hat casting a slow spell',
+}
+for n, d in ICONS.items():
+    add(n, ICON + 'The icon shows ' + d + '. ' + STYLE)
+
+add('cardback', 'A mysterious event card back design for a board game, vertical card with ornate golden frame, '
+    'a glowing envelope with a star seal in the middle, deep purple and gold, sparkles. ' + STYLE, '3:4')
+add('trophy', ICON + 'The icon shows a big golden trophy cup overflowing with coins and confetti. ' + STYLE)
+
+def main():
+    only = set(sys.argv[1:])
+    for name, prompt, aspect in SPECS:
+        if only and name not in only: continue
+        out = RAW / f'{name}.png'
+        if out.exists(): continue
+        pf = RAW / f'_{name}.txt'
+        pf.write_text(prompt, encoding='utf-8')
+        r = subprocess.run([PY, SCRIPT, '--prompt-file', str(pf), '--aspect', aspect, '--out', str(RAW), '--name', '_tmp_' + name],
+                           capture_output=True, text=True, encoding='utf-8', errors='replace')
+        line = (r.stdout.strip().splitlines() or ['{}'])[-1]
+        try:
+            j = json.loads(line)
+        except Exception:
+            print(name, 'PARSE FAIL', r.stdout[-300:], r.stderr[-300:], flush=True); continue
+        if not j.get('ok'):
+            print(name, 'FAIL', j, flush=True); continue
+        shutil.move(j['images'][0]['path'], out)
+        pf.unlink(missing_ok=True)
+        print(name, 'ok', j['images'][0].get('seconds'), flush=True)
+
+if __name__ == '__main__':
+    main()

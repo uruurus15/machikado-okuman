@@ -1,0 +1,840 @@
+// まちかど億万長者 — 画面遷移・進行・通信
+import { MAPS, MARKS, CARDS, BUILDINGS, RULES } from './data.js';
+import { EVENTS, EVENT_GROUPS } from './events.js';
+import * as E from './engine.js';
+import { botAction, pendingActors, chooseDir } from './bot.js';
+import { BoardView, IMG, yen, shortYen, wait, mix } from './view.js';
+import { renderPanel, tileName } from './panels.js';
+import { sfx, audio, bgmStart } from './audio.js';
+import { Host, Guest, makeCode, netConfig, saveNetConfig, hasTurn } from './net.js';
+
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const esc = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const LS = {
+  get(k, d) { try { const v = localStorage.getItem('okuman.' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { localStorage.setItem('okuman.' + k, JSON.stringify(v)); } catch {} },
+  del(k) { try { localStorage.removeItem('okuman.' + k); } catch {} },
+};
+const AVATARS = 8;
+const COLORS = ['#ff5a5f', '#3a86ff', '#2ec27e', '#f4a100'];
+const CPU_NAMES = ['ミケ', 'ポチ', 'うさこ', 'くまお', 'コン', 'ペン太', 'ハム', 'パン吉'];
+
+// ---------------- 状態 ----------------
+const app = {
+  mode: null,        // 'solo' | 'host' | 'guest'
+  me: 0,             // 自分のプレイヤー番号
+  lobby: null,       // { mapId, speed, seats:[{kind,name,avatar,token,online}] }
+  s: null,           // 最新の正しい状態（ホスト: エンジン本体 / ゲスト: 受信した写し）
+  view: null,        // 描画中の状態
+  queue: [], busy: false,
+  host: null, guest: null, code: null,
+  token: sessionStorage.getItem('okuman.tok') || Math.random().toString(36).slice(2) + Date.now().toString(36),
+  speed: LS.get('speed', 'normal'),
+  botTimer: null, aucTimer: null, offTimer: null,
+  dispCash: [],
+  lastPrice: {},
+};
+sessionStorage.setItem('okuman.tok', app.token);
+const prof = LS.get('profile', { name: '', avatar: 0 });
+
+// ---------------- 汎用UI ----------------
+function show(id) { $$('.screen').forEach(e => e.classList.toggle('active', e.id === id)); }
+function toast(t, ms = 2200) {
+  const el = $('#toast'); el.innerHTML = t; el.classList.add('on');
+  clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('on'), ms);
+}
+function modal(html, opts = {}) {
+  const m = $('#modal'), b = $('#modal-box');
+  b.className = 'modal-box ' + (opts.cls || '');
+  b.innerHTML = html; m.hidden = false;
+  const close = () => { m.hidden = true; opts.onClose?.(); };
+  if (!opts.sticky) m.onclick = e => { if (e.target === m) close(); };
+  else m.onclick = null;
+  b.querySelectorAll('[data-close]').forEach(x => x.addEventListener('click', close));
+  return { close, box: b };
+}
+function confirmBox(text, yes) {
+  const m = modal(`<div class="cf"><p>${text}</p><div class="pbtns"><button class="btn primary" id="cf-y">はい</button><button class="btn" data-close>いいえ</button></div></div>`);
+  $('#cf-y').onclick = () => { m.close(); yes(); };
+}
+const spd = () => app.speed === 'fast' ? 2.2 : 1;
+
+// ---------------- タイトル ----------------
+function initTitle() {
+  $('#in-name').value = prof.name || '';
+  const ap = $('#avatar-pick');
+  ap.innerHTML = Array.from({ length: AVATARS }, (_, i) => `<button class="av ${i === prof.avatar ? 'on' : ''}" data-i="${i}"><img src="${IMG.av(i)}"></button>`).join('');
+  ap.querySelectorAll('.av').forEach(b => b.addEventListener('click', () => {
+    prof.avatar = +b.dataset.i; LS.set('profile', prof);
+    ap.querySelectorAll('.av').forEach(x => x.classList.toggle('on', x === b)); sfx.click();
+  }));
+  $('#in-name').addEventListener('input', e => { prof.name = e.target.value.trim(); LS.set('profile', prof); });
+  $('#btn-solo').onclick = () => { audio.unlock(); startSoloLobby(); };
+  $('#btn-host').onclick = () => { audio.unlock(); startHost(); };
+  $('#btn-join').onclick = () => { audio.unlock(); joinRoom($('#in-code').value); };
+  $('#in-code').addEventListener('keydown', e => { if (e.key === 'Enter') $('#btn-join').click(); });
+  $('#btn-rules').onclick = showRules;
+  $('#lnk-net').onclick = e => { e.preventDefault(); netSettings(); };
+  const saved = LS.get('hostsave', null);
+  if (saved && saved.s && !saved.s.over) {
+    $('#btn-resume').hidden = false;
+    $('#btn-resume').onclick = () => { audio.unlock(); resumeHost(saved); };
+  }
+  const q = new URLSearchParams(location.search).get('room');
+  if (q) {
+    $('#in-code').value = q.toUpperCase();
+    // 同じタブで再読み込みした場合は自動で入り直す
+    if (sessionStorage.getItem('okuman.room') === q.toUpperCase() && !app.mode) setTimeout(() => joinRoom(q), 300);
+  }
+}
+const myName = () => (prof.name || 'あなた').slice(0, 8);
+
+function netSettings() {
+  const c = netConfig();
+  const m = modal(`<div class="cf"><h3>通信の設定（TURNサーバー）</h3>
+    <p class="small">家のネットワーク同士でつながらないときのために、Metered の TURN サーバーを使います。<br>アプリ名（xxx.metered.live の xxx）と API キーを入れてください。ここで入れた値はこのブラウザにだけ保存されます。</p>
+    <label class="frm">アプリ名 <input id="nc-app" value="${esc(c.meteredApp || '')}"></label>
+    <label class="frm">APIキー <input id="nc-key" value="${esc(c.meteredKey || '')}"></label>
+    <p class="small">状態: ${hasTurn() ? 'TURN 設定あり' : 'STUN のみ'}</p>
+    <div class="pbtns"><button class="btn primary" id="nc-save">保存</button><button class="btn" data-close>閉じる</button></div></div>`);
+  $('#nc-save').onclick = () => { saveNetConfig({ meteredApp: $('#nc-app').value.trim(), meteredKey: $('#nc-key').value.trim() }); m.close(); toast('保存しました'); };
+}
+
+// ---------------- ロビー ----------------
+function defaultLobby() {
+  return {
+    mapId: LS.get('map', 'hidamari'), speed: app.speed,
+    seats: [
+      { kind: 'human', name: myName(), avatar: prof.avatar, token: app.token, online: true },
+      ...[1, 2, 3].map(i => cpuSeat(i)),
+    ],
+  };
+}
+function cpuSeat(i) {
+  const av = (prof.avatar + i * 3) % AVATARS;
+  return { kind: 'cpu', name: CPU_NAMES[av], avatar: av };
+}
+function startSoloLobby() {
+  app.mode = 'solo'; app.lobby = defaultLobby();
+  $('#room-code').hidden = true; $('#net-status').textContent = '';
+  renderLobby(); show('scr-lobby');
+}
+async function startHost(code = makeCode(), restore = null) {
+  app.mode = 'host'; app.code = code;
+  app.lobby = restore?.lobby || defaultLobby();
+  if (!restore) app.lobby.seats = [app.lobby.seats[0], { kind: 'open' }, { kind: 'open' }, { kind: 'open' }];
+  $('#room-code').hidden = false; $('#room-code-v').textContent = code;
+  $('#net-status').textContent = '部屋を作っています…';
+  renderLobby(); show('scr-lobby');
+  try {
+    app.host = new Host(code, { data: onHostData, close: onHostClose, error: e => console.warn(e) });
+    await app.host.open();
+    $('#net-status').innerHTML = `部屋ができました。コードかURLを友だちに送ってください。${hasTurn() ? '' : '<br><span class="small">（TURN未設定：つながらない場合は「通信の設定」を）</span>'}`;
+  } catch (e) {
+    $('#net-status').textContent = '部屋を作れませんでした: ' + (e.type || e.message || e);
+  }
+}
+function renderLobby() {
+  const L = app.lobby;
+  const isHost = app.mode !== 'guest';
+  $('#seats').innerHTML = L.seats.map((st, i) => {
+    const col = COLORS[i];
+    if (st.kind === 'open') return `<div class="seat open" style="--c:${col}"><div class="seat-av empty">?</div><div class="seat-n">参加待ち…</div>
+      ${isHost ? `<button class="chip" data-cpu="${i}">CPUを入れる</button>` : ''}</div>`;
+    if (st.kind === 'none') return `<div class="seat none" style="--c:${col}"><div class="seat-av empty">－</div><div class="seat-n">なし</div>${isHost ? `<button class="chip" data-cpu="${i}">CPUを入れる</button>` : ''}</div>`;
+    const tag = st.kind === 'cpu' ? 'CPU' : (i === 0 ? 'ホスト' : (st.online ? '' : 'オフライン'));
+    return `<div class="seat" style="--c:${col}"><div class="seat-av"><img src="${IMG.av(st.avatar)}"></div>
+      <div class="seat-n">${esc(st.name)}${st.token === app.token ? '<small>（あなた）</small>' : ''}</div>${tag ? `<span class="tag">${tag}</span>` : ''}
+      ${isHost && i > 0 ? `<button class="chip" data-rm="${i}">${st.kind === 'cpu' ? 'はずす' : 'キック'}</button>` : ''}</div>`;
+  }).join('');
+  $('#maps').innerHTML = MAPS.map(M => `<button class="mapcard ${L.mapId === M.id ? 'on' : ''}" data-m="${M.id}" ${isHost ? '' : 'disabled'}>
+    <div class="mc-prev">${miniMap(M)}</div><div class="mc-n">${M.name}</div><div class="mc-s">${M.sub}</div>
+    <div class="mc-t">目標 ${yen(M.target)} ・ 初期資金 ${yen(M.startCash)}</div></button>`).join('');
+  $$('#speed-seg button').forEach(b => b.classList.toggle('on', b.dataset.v === app.speed));
+  $$('[data-cpu]').forEach(b => b.onclick = () => { L.seats[+b.dataset.cpu] = cpuSeat(+b.dataset.cpu); lobbyChanged(); });
+  $$('[data-rm]').forEach(b => b.onclick = () => {
+    const i = +b.dataset.rm, st = L.seats[i];
+    if (st.kind === 'human' && app.host) { for (const c of app.host.conns.values()) if (c._token === st.token) { app.host.send(c, { t: 'kicked' }); } }
+    L.seats[i] = app.mode === 'host' ? { kind: 'open' } : { kind: 'none' };
+    lobbyChanged();
+  });
+  $$('.mapcard').forEach(b => b.onclick = () => { L.mapId = b.dataset.m; LS.set('map', L.mapId); lobbyChanged(); });
+  $('#btn-start').hidden = !isHost;
+  $('#lobby-wait').hidden = isHost;
+  const n = L.seats.filter(s => s.kind === 'human' || s.kind === 'cpu').length;
+  $('#btn-start').disabled = n < 2;
+}
+function lobbyChanged() { renderLobby(); if (app.host) app.host.broadcast({ t: 'lobby', lobby: app.lobby }); }
+function miniMap(M) {
+  const W = M.grid[0].length, H = M.grid.length;
+  let r = '';
+  M.grid.forEach((row, y) => [...row].forEach((c, x) => {
+    if (c === '.') return;
+    let col = '#fff';
+    if (/[a-z]/.test(c)) col = M.areas[c].color; else if (/[A-Z]/.test(c)) col = mix(M.areas[c.toLowerCase()].color, '#ffffff', .5);
+    else if (c === '#') col = '#ffd166'; else if ('1234'.includes(c)) col = MARKS[+c - 1].color; else if (c === '?') col = '#c9b6ff';
+    r += `<rect x="${x * 10}" y="${y * 10}" width="9" height="9" rx="2" fill="${col}"/>`;
+  }));
+  return `<svg viewBox="-2 -2 ${W * 10 + 3} ${H * 10 + 3}">${r}</svg>`;
+}
+$('#btn-leave').onclick = () => { leaveToTitle(); };
+$$('#speed-seg button').forEach(b => b.onclick = () => { app.speed = b.dataset.v; LS.set('speed', app.speed); renderLobby(); });
+$('#btn-copy').onclick = () => {
+  const url = `${location.origin}${location.pathname}?room=${app.code}`;
+  navigator.clipboard?.writeText(url).then(() => toast('URLをコピーしました'), () => toast(url, 5000));
+};
+$('#btn-start').onclick = () => startGame();
+
+function leaveToTitle() {
+  clearTimeout(app.botTimer); clearTimeout(app.aucTimer);
+  app.host?.close(); app.guest?.close(); app.host = app.guest = null;
+  app.s = app.view = null; app.queue = []; app.mode = null;
+  history.replaceState(null, '', location.pathname);
+  sessionStorage.removeItem('okuman.room');
+  show('scr-title'); initTitle();
+}
+
+// ---------------- ゲーム開始 ----------------
+function startGame() {
+  const L = app.lobby;
+  const seats = L.seats.map((st, i) => ({ ...st, seat: i })).filter(st => st.kind === 'human' || st.kind === 'cpu');
+  const players = seats.map((st, k) => ({ name: st.name, avatar: st.avatar, color: COLORS[st.seat], bot: st.kind === 'cpu' }));
+  const s = E.newGame({ mapId: L.mapId, players, seed: (Math.random() * 2 ** 32) >>> 0 });
+  s.seatTokens = seats.map(st => st.kind === 'human' ? st.token : null);
+  app.s = s;
+  app.me = s.seatTokens.indexOf(app.token);
+  beginGameView(s);
+  publish([]);
+}
+function beginGameView(s) {
+  show('scr-game');
+  app.view = JSON.parse(JSON.stringify(s));
+  app.dispCash = s.players.map(p => p.cash);
+  app.lastPrice = Object.fromEntries(Object.keys(s.areas).map(a => [a, E.stockPrice(s, a)]));
+  board.build(app.view);
+  const M = MAPS.find(m => m.id === s.mapId);
+  document.documentElement.style.setProperty('--map-bg1', M.theme.bg1);
+  document.documentElement.style.setProperty('--map-bg2', M.theme.bg2);
+  $('#board-bg').style.backgroundImage = `url(assets/img/bg_${s.mapId}.webp)`;
+  renderAll(app.view);
+  bgmStart();
+}
+
+// 状態を公開（ホスト/ソロ）：描画キューに積み、ゲストに送り、保存し、CPUを動かす
+function publish(fx) {
+  const snap = JSON.parse(JSON.stringify(app.s));
+  snap.fx = fx;
+  enqueue(snap);
+  if (app.host) app.host.broadcast({ t: 'state', s: slim(snap) });
+  if (app.mode === 'host') LS.set('hostsave', { code: app.code, lobby: app.lobby, s: app.s, token: app.token });
+  if (app.mode === 'solo') LS.set('solosave', { lobby: app.lobby, s: app.s });
+}
+function slim(s) { return { ...s, log: s.log.slice(-40) }; }
+
+function act(a) {
+  sfx.click();
+  if (app.mode === 'guest') {
+    app.guest.send({ t: 'act', a, pend: app.view?.pend?.id });
+    lockPanel();
+    return;
+  }
+  doAct(app.me, a);
+}
+function lockPanel() { $('#panel').classList.add('locked'); }
+function doAct(pid, a) {
+  const s = app.s;
+  if (!s || s.over) return;
+  const r = E.dispatch(s, pid, a);
+  if (!r.ok) { if (pid === app.me) toast(r.err); return r; }
+  publish(s.fx.slice());
+  return r;
+}
+
+// ---------------- CPU・タイマー（ホスト/ソロ） ----------------
+function isCpu(pid) { return app.s.players[pid].bot || (app.autoplay && pid === app.me); }
+function isOffline(pid) {
+  if (app.mode !== 'host') return false;
+  const tok = app.s.seatTokens?.[pid];
+  if (!tok || tok === app.token) return false;
+  return ![...app.host.conns.values()].some(c => c._token === tok);
+}
+function scheduleBots() {
+  clearTimeout(app.botTimer);
+  const s = app.s;
+  if (!s || s.over || app.mode === 'guest') return;
+  const acts = pendingActors(s);
+  const cpu = acts.find(isCpu);
+  if (cpu != null) {
+    const d = ({ auction: 500, dir: 300, pre: 350, event: 700 }[s.pend.type] ?? 650) / spd();
+    app.botTimer = setTimeout(() => {
+      if (!app.s.pend) return;
+      const a = botAction(app.s, cpu);
+      const r = doAct(cpu, a);
+      if (r && !r.ok) {
+        const fb = { pre: { t: 'roll' }, stock: { t: 'done' }, auction: { t: 'bid', amt: 0 }, event: { t: 'event', k: 0 }, liquidate: { t: 'auto' } }[app.s.pend.type] || { t: 'no' };
+        doAct(cpu, fb);
+      }
+    }, d);
+    return;
+  }
+  // 切断中のプレイヤーの番は20秒待ってCPUが代行
+  const off = acts.find(isOffline);
+  if (off != null) {
+    app.botTimer = setTimeout(() => {
+      if (!app.s.pend || !pendingActors(app.s).includes(off) || !isOffline(off)) return;
+      toast(`${esc(app.s.players[off].name)}が切断中のため、CPUが代わりに操作します`);
+      const r = doAct(off, botAction(app.s, off));
+      if (r && !r.ok) doAct(off, { t: 'no' });
+    }, 20000);
+  }
+}
+function scheduleAuctionTimer() {
+  const s = app.s;
+  if (!s?.pend || s.pend.type !== 'auction' || app.mode === 'guest') return;
+  if (app.aucId === s.pend.id) return;
+  app.aucId = s.pend.id;
+  clearTimeout(app.aucTimer);
+  const id = s.pend.id;
+  app.aucDeadline = Date.now() + RULES.bidSeconds * 1000;
+  app.aucTimer = setTimeout(() => {
+    const P = app.s.pend;
+    if (!P || P.id !== id || P.type !== 'auction') return;
+    for (const j of P.actors) if (!(j in P.bids) && app.s.pend === P) E.dispatch(app.s, j, { t: 'bid', amt: 0 });
+    publish(app.s.fx.slice());
+  }, RULES.bidSeconds * 1000 + 300);
+}
+
+// ---------------- 通信（ホスト側） ----------------
+function onHostData(conn, d) {
+  if (d.t === 'hello') {
+    conn._token = d.token;
+    const L = app.lobby;
+    if (app.s) {
+      let pid = app.s.seatTokens.indexOf(d.token);
+      if (pid < 0) {
+        // ブラウザを開き直した人: 同じ名前の切断中の席に戻す
+        const k = app.s.players.findIndex((p, i) => app.s.seatTokens[i] && p.name === (d.name || '').slice(0, 8) && isOffline(i));
+        if (k >= 0) { app.s.seatTokens[k] = d.token; pid = k; }
+      }
+      app.host.send(conn, { t: 'welcome', me: pid, lobby: L, code: app.code });
+      app.host.send(conn, { t: 'state', s: slim({ ...JSON.parse(JSON.stringify(app.s)), fx: [] }) });
+      if (pid >= 0) toast(`${esc(app.s.players[pid].name)}が戻ってきました`);
+      return;
+    }
+    let k = L.seats.findIndex(st => st.token === d.token);
+    if (k < 0) k = L.seats.findIndex(st => st.kind === 'open');
+    if (k < 0) { app.host.send(conn, { t: 'full' }); return; }
+    L.seats[k] = { kind: 'human', name: (d.name || 'ゲスト').slice(0, 8), avatar: d.avatar | 0, token: d.token, online: true };
+    app.host.send(conn, { t: 'welcome', me: -1, lobby: L, code: app.code });
+    lobbyChanged(); sfx.turn();
+    return;
+  }
+  if (d.t === 'act' && app.s) {
+    const pid = app.s.seatTokens.indexOf(conn._token);
+    if (pid < 0) return;
+    if (d.pend && app.s.pend && d.pend !== app.s.pend.id) return; // 古い画面からの操作
+    const r = E.dispatch(app.s, pid, d.a);
+    if (!r.ok) { app.host.send(conn, { t: 'err', err: r.err }); app.host.send(conn, { t: 'state', s: slim({ ...JSON.parse(JSON.stringify(app.s)), fx: [] }) }); return; }
+    publish(app.s.fx.slice());
+    return;
+  }
+  if (d.t === 'emote') { app.host.broadcast(d); showEmote(d.p, d.k); return; }
+  if (d.t === 'profile' && !app.s) {
+    const st = app.lobby.seats.find(x => x.token === conn._token);
+    if (st) { st.name = (d.name || st.name).slice(0, 8); st.avatar = d.avatar | 0; lobbyChanged(); }
+  }
+}
+function onHostClose(conn) {
+  if (!app.s) {
+    const L = app.lobby, k = L.seats.findIndex(st => st.token === conn._token);
+    if (k > 0) { L.seats[k] = { kind: 'open' }; lobbyChanged(); }
+  } else {
+    const pid = app.s.seatTokens.indexOf(conn._token);
+    if (pid >= 0) { toast(`${esc(app.s.players[pid].name)}の接続が切れました`); renderHud(app.view); scheduleBots(); }
+  }
+}
+function resumeHost(saved) {
+  if (saved.token) { app.token = saved.token; sessionStorage.setItem('okuman.tok', app.token); }
+  startHost(saved.code, saved).then(() => {
+    app.s = saved.s; app.me = app.s.seatTokens.indexOf(app.token);
+    beginGameView(app.s); publish([]);
+  });
+}
+
+// ---------------- 通信（ゲスト側） ----------------
+async function joinRoom(code) {
+  code = (code || '').trim().toUpperCase();
+  if (code.length < 4) { toast('部屋コードを入れてください'); return; }
+  app.mode = 'guest'; app.code = code;
+  toast('接続中…', 15000);
+  try {
+    app.guest = new Guest(code, { data: onGuestData, close: onGuestClose });
+    await app.guest.open();
+    app.guest.send({ t: 'hello', token: app.token, name: myName(), avatar: prof.avatar });
+    history.replaceState(null, '', `?room=${code}`);
+    sessionStorage.setItem('okuman.room', code);
+  } catch (e) {
+    toast('部屋に入れませんでした（コード違い・ホスト不在・回線の制限など）', 5000);
+    app.mode = null;
+  }
+}
+function onGuestData(d) {
+  if (d.t === 'welcome') {
+    $('#toast').classList.remove('on');
+    app.lobby = d.lobby; app.me = d.me;
+    if (!app.s) { $('#room-code').hidden = false; $('#room-code-v').textContent = d.code; $('#net-status').textContent = 'ホストに接続しました'; renderLobby(); show('scr-lobby'); }
+    return;
+  }
+  if (d.t === 'lobby') { app.lobby = d.lobby; if (!app.s) renderLobby(); return; }
+  if (d.t === 'full') { toast('満員でした'); leaveToTitle(); return; }
+  if (d.t === 'kicked') { toast('ホストに外されました'); leaveToTitle(); return; }
+  if (d.t === 'err') { toast(d.err); $('#panel').classList.remove('locked'); return; }
+  if (d.t === 'emote') { showEmote(d.p, d.k); return; }
+  if (d.t === 'state') {
+    const first = !app.s;
+    app.s = d.s;
+    app.me = (d.s.seatTokens || []).indexOf(app.token);
+    if (first || !app.view || app.view.seed !== d.s.seed) { beginGameView(d.s); return; }
+    enqueue(d.s);
+  }
+}
+function onGuestClose() {
+  toast('ホストとの接続が切れました。再接続します…', 4000);
+  setTimeout(async () => {
+    try {
+      app.guest?.close();
+      app.guest = new Guest(app.code, { data: onGuestData, close: onGuestClose });
+      await app.guest.open();
+      app.guest.send({ t: 'hello', token: app.token, name: myName(), avatar: prof.avatar });
+      toast('再接続しました');
+    } catch { onGuestClose(); }
+  }, 2000);
+}
+
+// ---------------- 描画キュー ----------------
+const board = new BoardView($('#board'), $('#board-wrap'));
+new ResizeObserver(() => board.fit()).observe($('#board-wrap'));
+function enqueue(snap) { app.queue.push(snap); pump(); }
+async function pump() {
+  if (app.busy) return;
+  app.busy = true;
+  try {
+    while (app.queue.length) {
+      // 溜まりすぎたら演出を飛ばす
+      const skip = app.queue.length > 3;
+      const next = app.queue.shift();
+      if (next.fx?.length) $('#panel').classList.add('locked');
+      if (!skip) await animate(next.fx || [], next);
+      app.view = next;
+      board.update(next);
+      board.disp = next.players.map(p => p.pos);
+      board.placeAll(false);
+      app.dispCash = next.players.map(p => p.cash);
+      renderAll(next);
+      if (next.over) showResults(next);
+      autoAnswer(next);
+    }
+  } finally { app.busy = false; }
+  if (app.mode !== 'guest') { scheduleBots(); scheduleAuctionTimer(); }
+  else if (app.autoplay && app.view && !app.view.over && pendingActors(app.view).includes(app.me)) {
+    clearTimeout(app.botTimer);
+    app.botTimer = setTimeout(() => { if (pendingActors(app.view).includes(app.me)) act(botAction(app.view, app.me)); }, 400);
+  }
+}
+
+async function animate(fx, ns) {
+  const prev = app.view;
+  board.speed = spd();
+  board.s = ns;
+  let curChanged = prev && (prev.cur !== ns.cur || prev.turn !== ns.turn);
+  for (const f of fx) {
+    switch (f.t) {
+      case 'dice': await rollDice(f.dice); break;
+      case 'step': sfx.step(); await board.moveTo(f.p, f.to); break;
+      case 'warp': await board.moveTo(f.p, f.to, true); break;
+      case 'land': board.flash(f.i); await wait(150 / spd()); break;
+      case 'cash': moneyFx(f.p, f.amt, f.why); sfx.coin(); await wait(260 / spd()); break;
+      case 'pay': moneyFx(f.from, -f.amt, f.why); if (f.to >= 0) moneyFx(f.to, f.amt, f.why); sfx.pay(); await wait(420 / spd()); break;
+      case 'mark': sfx.mark(); stampFx(f.p, f.m); await wait(500 / spd()); break;
+      case 'unmark': toast(`${esc(ns.players[f.p].name)}のスタンプが1つ消えた`); break;
+      case 'levelup': sfx.levelup(); await banner(`<div class="bn-big">レベルアップ！</div><div>${esc(ns.players[f.p].name)} Lv.${f.level}　サラリー <b>${yen(f.amt)}</b></div>`, 1500, 'gold'); break;
+      case 'buy': board.paintTile(ns, f.i); board.flash(f.i); sfx.buy(); floatAt(f.i, `${shortYen(f.amt)}で購入`, 'neutral'); moneyFx(f.p, -f.amt, '', true); await wait(500 / spd()); break;
+      case 'invest': board.paintTile(ns, f.i); board.flash(f.i); sfx.buy(); floatAt(f.i, `+${shortYen(f.amt)} 増資`, 'good'); if (!f.free) moneyFx(f.p, -f.amt, '', true); await wait(450 / spd()); break;
+      case 'fivex': board.paintTile(ns, f.i); sfx.auction(); await banner(`<div class="bn-big">5倍買い！</div><div>${esc(ns.players[f.p].name)}が「${esc(ns.sq[f.i].name)}」を${yen(f.amt)}で買い取った</div>`, 1500, 'red'); break;
+      case 'auction': sfx.auction(); await banner(`<div class="bn-big">${f.forced ? '強制競売' : '競売'}</div><div>「${esc(ns.sq[f.i].name)}」</div>`, 1000); break;
+      case 'sold': board.paintTile(ns, f.i); board.flash(f.i); sfx.buy();
+        await banner(f.to >= 0 ? `<div class="bn-big">落札！</div><div>${esc(ns.players[f.to].name)}が${yen(f.amt)}で落札${f.cut ? `（銀行手数料 ${yen(f.cut)}）` : ''}</div>` : `<div class="bn-big">入札なし</div><div>銀行が${yen(f.amt)}で買い取りました</div>`, 1400); break;
+      case 'stock': stockFx(f); break;
+      case 'stockBuy': case 'stockSell': toast(`${esc(ns.players[f.p].name)}: ${esc(ns.areas[f.a].name)}の株を${f.n}株${f.t === 'stockBuy' ? (f.amt ? '購入' : 'ゲット') : '売却'}${f.amt ? `（${yen(f.amt)}）` : ''}${f.forced ? '・90%' : ''}`); if (f.amt) moneyFx(f.p, f.t === 'stockBuy' ? -f.amt : f.amt, '', true); await wait(300 / spd()); break;
+      case 'event': await showEvent(f, ns); break;
+      case 'card': sfx.coin(); toast(`${esc(ns.players[f.p].name)}は「${esc(CARDS[f.id].name)}」を手に入れた`); if (f.amt) moneyFx(f.p, -f.amt, '', true); await wait(300 / spd()); break;
+      case 'uncard': toast(`${esc(ns.players[f.p].name)}は「${esc(CARDS[f.id].name)}」をなくした`); break;
+      case 'usecard': sfx.event(); await banner(`<img class="bn-card" src="${IMG.card(f.id)}"><div>${esc(ns.players[f.p].name)}が「${esc(CARDS[f.id].name)}」を使った</div>`, 1000); break;
+      case 'msg': await banner(`<div>${esc(f.text)}</div>`, 900); break;
+      case 'value': board.paintTile(ns, f.i); board.flash(f.i); break;
+      case 'over': break;
+    }
+  }
+  if (curChanged && ns.pend && ns.pend.type === 'pre' && !ns.over) {
+    sfx.turn();
+    const p = ns.players[ns.cur];
+    board.setCur(ns.cur);
+    await banner(`<img class="bn-av" src="${IMG.av(p.avatar)}"><div class="bn-big" style="color:${p.color}">${ns.cur === app.me ? 'あなた' : esc(p.name)}の番</div>`, ns.cur === app.me ? 900 : 650, 'turn');
+  }
+}
+
+// 設定による自動応答（銀行通過時の株画面を飛ばす等）
+function autoAnswer(s) {
+  const P = s.pend;
+  if (!P || s.over || P.actor !== app.me || app.autoplay) return;
+  if (P.type === 'stock' && P.pass && prefs.skipPassStock) setTimeout(() => act({ t: 'done' }), 50);
+}
+
+// ---------------- 演出部品 ----------------
+const PIPS = { 1: [4], 2: [0, 8], 3: [0, 4, 8], 4: [0, 2, 6, 8], 5: [0, 2, 4, 6, 8], 6: [0, 2, 3, 5, 6, 8] };
+function pips(n) { return `<div class="pips n${n}">${Array.from({ length: 9 }, (_, k) => `<i class="${PIPS[n].includes(k) ? 'on' : ''}"></i>`).join('')}</div>`; }
+function confetti() {
+  const layer = document.createElement('div'); layer.className = 'confetti';
+  const cols = ['#ff5a5f', '#ffd166', '#3a86ff', '#2ec27e', '#ff9df5', '#ff7a45'];
+  for (let i = 0; i < 90; i++) {
+    const c = document.createElement('i');
+    c.style.left = Math.random() * 100 + '%'; c.style.background = cols[i % cols.length];
+    c.style.animationDelay = Math.random() * 1.2 + 's'; c.style.animationDuration = 2.4 + Math.random() * 1.6 + 's';
+    c.style.transform = `rotate(${Math.random() * 360}deg)`;
+    layer.appendChild(c);
+  }
+  document.body.appendChild(layer); setTimeout(() => layer.remove(), 5000);
+}
+async function rollDice(dice) {
+  const layer = $('#dice');
+  layer.innerHTML = dice.map(() => `<div class="die rolling"></div>`).join('');
+  layer.classList.add('on');
+  sfx.dice();
+  const faces = layer.querySelectorAll('.die');
+  const t0 = performance.now(), dur = 650 / spd();
+  while (performance.now() - t0 < dur) {
+    faces.forEach(f => f.innerHTML = pips(1 + Math.floor(Math.random() * 6)));
+    await wait(60);
+  }
+  faces.forEach((f, k) => { f.innerHTML = pips(dice[k]); f.classList.remove('rolling'); f.classList.add('land'); });
+  sfx.diceStop();
+  if (dice.length > 1) layer.insertAdjacentHTML('beforeend', `<div class="die-sum">${dice.reduce((a, b) => a + b, 0)}</div>`);
+  await wait(550 / spd());
+  layer.classList.remove('on');
+}
+function banner(html, ms = 1000, cls = '') {
+  const b = $('#banner');
+  b.className = 'banner on ' + cls; b.innerHTML = html;
+  return new Promise(r => { setTimeout(() => { b.classList.remove('on'); setTimeout(r, 150); }, ms / spd()); });
+}
+function floatAt(i, text, kind) {
+  const [x, y] = board.tileCenterPx(i);
+  const d = document.createElement('div');
+  d.className = 'float ' + kind; d.textContent = text;
+  d.style.left = x + 'px'; d.style.top = y + 'px';
+  $('#fxlayer').appendChild(d);
+  setTimeout(() => d.remove(), 1600);
+}
+function moneyFx(pid, amt, why, silentBoard) {
+  if (pid == null || pid < 0 || !amt) return;
+  app.dispCash[pid] = (app.dispCash[pid] ?? 0) + amt;
+  const card = $(`.pcard[data-p="${pid}"]`);
+  if (card) {
+    card.querySelector('.pc-cash b').textContent = yen(app.dispCash[pid]);
+    const d = document.createElement('div');
+    d.className = 'pc-float ' + (amt > 0 ? 'good' : 'bad');
+    d.textContent = (amt > 0 ? '+' : '') + yen(amt);
+    card.appendChild(d); setTimeout(() => d.remove(), 1500);
+  }
+  if (!silentBoard && board.disp[pid] != null && Math.abs(amt) > 0) floatAt(board.disp[pid], (amt > 0 ? '+' : '') + shortYen(amt) + (why ? ` ${why}` : ''), amt > 0 ? 'good' : 'bad');
+}
+function stampFx(pid, m) {
+  const card = $(`.pcard[data-p="${pid}"]`);
+  const img = card?.querySelector(`.pc-marks img[data-m="${m}"]`);
+  if (img) { img.classList.add('lit', 'pop'); setTimeout(() => img.classList.remove('pop'), 800); }
+  floatAt(board.disp[pid], `${MARKS.find(x => x.id === m).name}のスタンプ！`, 'gold');
+}
+function stockFx(f) {
+  const A = (app.s || app.view).areas[f.a];
+  const up = f.after >= f.before;
+  if (f.after === f.before) return;
+  (up ? sfx.stockUp : sfx.stockDown)();
+  toast(`<span class="sw" style="background:${A.color}"></span>${esc(A.name)}の株価 ${f.before}万 → <b class="${up ? 'up' : 'down'}">${f.after}万</b>${f.why ? `（${esc(f.why)}）` : ''}`);
+}
+function showEvent(f, ns) {
+  const ev = EVENTS[f.no];
+  const good = ev.s > 0;
+  (good ? sfx.event : sfx.bad)();
+  return new Promise(res => {
+    const m = modal(`<div class="evshow ${good ? 'good' : 'bad'}">
+      <div class="evs-no">No.${String(f.no).padStart(2, '0')} <small>${EVENT_GROUPS[Math.floor(f.no / 10)]}</small></div>
+      <div class="evs-t">${esc(ev.title)}</div><div class="evs-d">${esc(ev.text)}</div>
+      <div class="evs-who">${esc(ns.players[f.p].name)}のイベント</div>
+      <button class="btn primary" data-close>OK</button></div>`, { cls: 'ev', onClose: res });
+    setTimeout(() => { if (!$('#modal').hidden && m.box.querySelector('.evshow')) m.close(); }, (f.p === app.me ? 3200 : 2000) / spd());
+  });
+}
+const EMOTES = ['ナイス！', 'やったー', 'うそでしょ…', 'おねがい！', 'ありがとう', 'ごめん', 'はやく〜', 'GG'];
+function showEmote(p, k) {
+  const card = $(`.pcard[data-p="${p}"]`);
+  if (!card || !EMOTES[k]) return;
+  const d = document.createElement('div'); d.className = 'emote'; d.textContent = EMOTES[k];
+  card.appendChild(d); setTimeout(() => d.remove(), 2500);
+}
+
+// ---------------- HUD / パネル ----------------
+function renderAll(s) {
+  renderHud(s);
+  renderPanel($('#panel'), s, app.me, panelCtx);
+  $('#panel').classList.remove('locked');
+  renderTabs(s);
+  board.setCur(s.cur);
+  $('#round').innerHTML = `<b>${s.round}</b>ラウンド<br><small>目標 ${yen(s.target)}</small>`;
+}
+function renderHud(s) {
+  $('#players').innerHTML = s.players.map((p, i) => {
+    const tot = E.total(s, i);
+    const pct = Math.max(0, Math.min(100, tot / s.target * 100));
+    const badges = [];
+    if (p.closedLeft > 0) badges.push('<span class="bd gray">休業</span>');
+    if (p.skip) badges.push('<span class="bd gray">お休み</span>');
+    if (p.snail) badges.push('<span class="bd purple">のろのろ</span>');
+    if (p.boost) badges.push('<span class="bd gold">売上1.5倍</span>');
+    if (p.coupon) badges.push('<span class="bd green">半額</span>');
+    if (app.mode === 'host' && isOffline(i)) badges.push('<span class="bd red">切断</span>');
+    if (p.bot) badges.push('<span class="bd">CPU</span>');
+    return `<div class="pcard ${i === s.cur ? 'cur' : ''} ${i === app.me ? 'me' : ''}" data-p="${i}" style="--c:${p.color}">
+      <div class="pc-av"><img src="${IMG.av(p.avatar)}"><span class="pc-lv">Lv${p.level}</span></div>
+      <div class="pc-main">
+        <div class="pc-name">${esc(p.name)}${i === app.me ? '<small>あなた</small>' : ''} ${badges.join('')}</div>
+        <div class="pc-cash">現金 <b>${yen(app.dispCash[i] ?? p.cash)}</b></div>
+        <div class="pc-tot">総資産 <b>${yen(tot)}</b></div>
+        <div class="pc-bar"><i style="width:${pct}%"></i></div>
+        <div class="pc-row"><span class="pc-marks">${MARKS.map(m => `<img data-m="${m.id}" class="${p.marks[m.id] ? 'lit' : ''}" src="${IMG.mark(m.id)}" title="${m.name}">`).join('')}</span>
+        <span class="pc-cards">${p.cards.map(id => `<img src="${IMG.card(id)}" title="${esc(CARDS[id].name)}">`).join('')}${'<i></i>'.repeat(3 - p.cards.length)}</span></div>
+      </div></div>`;
+  }).join('');
+  $$('.pcard').forEach(c => c.addEventListener('click', () => playerInfo(+c.dataset.p)));
+}
+function renderTabs(s) {
+  // 株価
+  const me = app.me;
+  $('#tab-stocks').innerHTML = `<table class="stt"><tr><th>エリア</th><th>株価</th>${s.players.map(p => `<th><img class="mini-av" src="${IMG.av(p.avatar)}" style="--c:${p.color}"></th>`).join('')}</tr>
+    ${Object.keys(s.areas).map(a => {
+      const A = s.areas[a], pr = E.stockPrice(s, a), lp = app.lastPrice[a] ?? pr;
+      const d = pr - lp;
+      return `<tr><td><span class="sw" style="background:${A.color}"></span>${esc(A.name)}<div class="sc-own">${A.tiles.map(i => `<i class="dot" style="background:${s.sq[i].owner >= 0 ? s.players[s.sq[i].owner].color : '#ddd'}"></i>`).join('')}</div></td>
+        <td class="num">${pr}万${d ? `<span class="${d > 0 ? 'up' : 'down'}">${d > 0 ? '▲' : '▼'}${Math.abs(d)}</span>` : ''}</td>
+        ${s.players.map((p, i) => `<td class="num ${i === me ? 'mine' : ''}">${p.shares[a] || ''}</td>`).join('')}</tr>`;
+    }).join('')}</table><div class="pnote small">株価 = エリアの店価格の合計に比例。10株以上の売買で±7%。配当は1株4%・最大20%</div>`;
+  // ログ
+  $('#tab-log').innerHTML = `<ul class="log">${s.log.slice(-60).reverse().map(t => `<li>${esc(t)}</li>`).join('')}</ul>`;
+  // 順位
+  const R = s.players.map(p => ({ p, t: E.total(s, p.i) })).sort((a, b) => b.t - a.t);
+  $('#tab-rank').innerHTML = R.map((r, k) => `<div class="rk" style="--c:${r.p.color}"><b class="rk-n">${k + 1}</b><img src="${IMG.av(r.p.avatar)}"><div><div>${esc(r.p.name)}</div>
+    <div class="small">現金 ${yen(r.p.cash)} ・ 株 ${yen(E.stockValue(s, r.p.i))} ・ 店 ${yen(E.shopValue(s, r.p.i))}</div></div><b class="rk-t">${yen(r.t)}</b></div>`).join('');
+  // 株価の差分基準は手番が変わったときだけ更新
+  if (app._lpTurn !== s.turn) { app._lpTurn = s.turn; app._lpPrev = app._lpNow || app.lastPrice; app._lpNow = Object.fromEntries(Object.keys(s.areas).map(a => [a, E.stockPrice(s, a)])); app.lastPrice = app._lpPrev; }
+}
+$$('.tabs button').forEach(b => b.onclick = () => {
+  $$('.tabs button').forEach(x => x.classList.toggle('on', x === b));
+  $$('.tabpane').forEach(x => x.classList.toggle('on', x.id === 'tab-' + b.dataset.tab));
+});
+
+function playerInfo(pid) {
+  const s = app.view; const p = s.players[pid];
+  const props = s.sq.filter(o => o.owner === pid);
+  const m = modal(`<div class="pinfo"><div class="pi-head" style="--c:${p.color}"><img src="${IMG.av(p.avatar)}"><div><h3>${esc(p.name)} <small>Lv${p.level}</small></h3>
+    <div>総資産 <b>${yen(E.total(s, pid))}</b>（現金 ${yen(p.cash)} ・ 株 ${yen(E.stockValue(s, pid))} ・ 店 ${yen(E.shopValue(s, pid))}）</div>
+    <div class="small">次のサラリー ${yen(E.salary(s, pid))}</div></div></div>
+    <h4>物件（${props.length}）</h4><div class="pi-props">${props.map(o => `<div class="pi-prop" style="--ac:${s.areas[o.area].color}"><b>${esc(o.name)}</b><span>${yen(o.value)} / 買い物料 ${yen(E.rentOf(s, o.i))}</span></div>`).join('') || '<div class="small">なし</div>'}</div>
+    <h4>カード</h4><div>${p.cards.map(id => `<span class="chip">${esc(CARDS[id].name)}</span>`).join('') || '<span class="small">なし</span>'}</div>
+    ${pid === app.me && app.mode !== 'solo' ? `<h4>スタンプを送る</h4><div class="chips">${EMOTES.map((e, k) => `<button class="chip" data-em="${k}">${e}</button>`).join('')}</div>` : ''}
+    <div class="pbtns"><button class="btn" data-close>閉じる</button></div></div>`);
+  m.box.querySelectorAll('[data-em]').forEach(b => b.onclick = () => { sendEmote(+b.dataset.em); m.close(); });
+}
+function sendEmote(k) {
+  const msg = { t: 'emote', p: app.me, k };
+  if (app.mode === 'guest') app.guest.send(msg); else if (app.host) { app.host.broadcast(msg); }
+  showEmote(app.me, k);
+}
+
+// パネルからボードを操作するための道具
+let pickHandler = null;
+const prefs = LS.get('prefs', { skipPassStock: false });
+const panelCtx = {
+  act, prefs,
+  setPref(k, v) { prefs[k] = v; LS.set('prefs', prefs); },
+  confirm: confirmBox,
+  clearPick() { pickHandler = null; board.hilite([]); board.svg.classList.remove('picking'); },
+  pickTiles(opts, onPick, onHover, arrows) {
+    pickHandler = { opts, onPick, onHover };
+    board.svg.classList.add('picking');
+    board.hilite(opts.map(i => ({ i, c: arrows ? 'arrow' : '' })), 'hl');
+  },
+  previewDir(j) {
+    const s = app.view; const P = s.pend;
+    if (!P || P.type !== 'dir') return;
+    const base = P.opts.map(i => ({ i, c: 'arrow' }));
+    if (j == null) { board.hilite(base, 'hl'); return; }
+    const ends = reachable(s, j, s.players[P.actor].pos, P.left - 1);
+    board.hilite([...base, ...[...ends].map(i => ({ i, c: 'end' }))], 'hl');
+  },
+  startCountdown(root) {
+    clearInterval(app.cdTimer);
+    const end = app.mode === 'guest' ? Date.now() + RULES.bidSeconds * 1000 : (app.aucDeadline || Date.now() + RULES.bidSeconds * 1000);
+    if (app.mode === 'guest' && app.view?.pend?.id !== app.cdFor) { app.cdFor = app.view?.pend?.id; app.cdEnd = end; }
+    const deadline = app.mode === 'guest' ? app.cdEnd : end;
+    const tick = () => { const el = root.querySelector('[data-cd]'); if (!el) { clearInterval(app.cdTimer); return; } el.textContent = Math.max(0, Math.ceil((deadline - Date.now()) / 1000)); };
+    tick(); app.cdTimer = setInterval(tick, 250);
+  },
+};
+function reachable(s, first, from, left) {
+  const out = new Set();
+  const go = (pos, pv, n) => { if (n === 0) { out.add(pos); return; } let o = s.adj[pos].filter(j => j !== pv); if (!o.length) o = s.adj[pos]; for (const j of o) go(j, pos, n - 1); };
+  go(first, from, left);
+  return out;
+}
+// ボードのクリック・ホバー
+board.svg.addEventListener('click', e => {
+  const t = e.target.closest('.tile'); if (!t) return;
+  const i = +t.dataset.i;
+  if (pickHandler && pickHandler.opts.includes(i)) { const h = pickHandler; h.onPick(i); return; }
+  tileInfo(i);
+});
+board.svg.addEventListener('mousemove', e => {
+  const t = e.target.closest('.tile');
+  const i = t ? +t.dataset.i : null;
+  if (i === app._hov) return; app._hov = i;
+  if (pickHandler?.onHover) pickHandler.onHover(i != null && pickHandler.opts.includes(i) ? i : null);
+  showTip(i, e);
+});
+board.svg.addEventListener('mouseleave', () => { app._hov = null; $('#tip').hidden = true; if (pickHandler?.onHover) pickHandler.onHover(null); });
+
+function tileText(s, i) {
+  const o = s.sq[i];
+  if (o.t === 'shop' || o.t === 'lot') {
+    const A = s.areas[o.area];
+    const own = o.owner >= 0 ? s.players[o.owner] : null;
+    let t = `<div class="tip-h" style="--ac:${A.color}">${esc(o.name)}<small>${esc(A.name)}</small></div>`;
+    if (o.t === 'lot' && !o.b) return t + `<div>空き地。止まると建物を建てられます（コンビニ ${yen(1000)}、ほか ${yen(200)}）</div>`;
+    t += `<div>店価格 <b>${yen(o.value)}</b>${own ? ` ・ 持ち主 <b style="color:${own.color}">${esc(own.name)}</b>` : ''}</div>`;
+    if (own) {
+      if (E.isShopLike(o)) t += `<div>買い物料 <b>${yen(E.rentOf(s, i))}</b> ・ 増資上限 ${yen(E.maxValue(s, i))}</div><div>5倍買い ${yen(o.value * 5)}</div>`;
+      else t += `<div>${esc(BUILDINGS[o.b].name)}：他人が止まると ${esc(BUILDINGS[o.b].other)}</div><div class="small">持ち主が止まると ${esc(BUILDINGS[o.b].own)}</div>`;
+    }
+    t += `<div class="small">エリア株価 ${E.stockPrice(s, o.area)}万 ・ ${A.tiles.length}軒中 ${own ? E.ownedInArea(s, o.area, o.owner) : 0}軒所有</div>`;
+    return t;
+  }
+  const D = {
+    bank: 'スタンプ4つで来るとサラリー＆レベルアップ。通過でも株が買え、止まると売買と好きな店への増資ができます。目標金額で到着すれば勝利！',
+    check: '通過するだけでスタンプを押せます。',
+    event: '止まるとイベント。3枚から1枚選びます（10の位だけ見えます）。',
+    cardshop: '止まるとカードを買えます（最大3枚）。',
+    stockshop: '止まると株の売買ができます。',
+    lucky: '止まるとサラリーの20〜50%のボーナス。',
+  };
+  return `<div class="tip-h">${esc(tileName(s, i))}</div><div>${D[o.t] || ''}</div>`;
+}
+function showTip(i, e) {
+  const tip = $('#tip');
+  if (i == null || !app.view) { tip.hidden = true; return; }
+  tip.innerHTML = tileText(app.view, i);
+  tip.hidden = false;
+  const r = $('#board-wrap').getBoundingClientRect();
+  let x = e.clientX + 16, y = e.clientY + 16;
+  if (x + 260 > innerWidth) x = e.clientX - 270;
+  if (y + 140 > innerHeight) y = e.clientY - 150;
+  tip.style.left = x + 'px'; tip.style.top = y + 'px';
+}
+function tileInfo(i) {
+  if (!app.view) return;
+  modal(`<div class="cf">${tileText(app.view, i)}<div class="pbtns"><button class="btn" data-close>閉じる</button></div></div>`);
+}
+
+// ---------------- 結果 ----------------
+function showResults(s) {
+  clearTimeout(app.botTimer);
+  if (app.mode === 'host') LS.del('hostsave');
+  if (app.mode === 'solo') LS.del('solosave');
+  const why = s.over.reason === 'target' ? `${esc(s.players[s.over.p].name)}が目標金額を達成して銀行に到着！` : `${esc(s.players[s.over.p].name)}の総資産がマイナスになりました`;
+  sfx.win();
+  confetti();
+  setTimeout(() => {
+    modal(`<div class="result"><img class="trophy" src="assets/img/trophy.webp"><h2>ゲーム終了</h2><p>${why}</p>
+      <div class="rlist">${s.over.ranking.map((r, k) => { const p = s.players[r.i]; return `<div class="rrow r${k + 1}" style="--c:${p.color}"><b class="rr-n">${k + 1}位</b><img src="${IMG.av(p.avatar)}"><span class="rr-name">${esc(p.name)}</span><b class="rr-t">${yen(r.total)}</b></div>`; }).join('')}</div>
+      <div class="small">${s.round}ラウンド ・ ${s.turn}ターン</div>
+      <div class="pbtns">${app.mode !== 'guest' ? '<button class="btn primary" id="rs-again">もう一度（ロビーへ）</button>' : ''}<button class="btn" id="rs-title">タイトルへ</button></div></div>`, { sticky: true, cls: 'res' });
+    $('#rs-title').onclick = () => { $('#modal').hidden = true; leaveToTitle(); };
+    const ag = $('#rs-again');
+    if (ag) ag.onclick = () => {
+      $('#modal').hidden = true;
+      app.s = app.view = null; app.queue = [];
+      if (app.host) app.host.broadcast({ t: 'lobby', lobby: app.lobby });
+      renderLobby(); show('scr-lobby');
+    };
+  }, 900 / spd());
+}
+
+// ---------------- ルール説明 ----------------
+function showRules() {
+  modal(`<div class="rules"><h2>あそびかた</h2>
+  <ol>
+  <li><b>サイコロで進む</b>：分かれ道では好きな方へ。手番の最初はどの方向にも進めます。</li>
+  <li><b>スタンプを集めて銀行へ</b>：太陽・月・星・花の4つのチェックポイントを通って銀行に着くと、サラリー（基本給＋レベル給＋持ち店価格の10%）がもらえてレベルアップ。</li>
+  <li><b>お店を買う</b>：空いている店に止まると買えます。同じエリアの店をたくさん持つほど、買い物料と増資の上限がどんどん上がります。</li>
+  <li><b>買い物料</b>：他人の店に止まると、持ち主に買い物料を払います。そのエリアの株を持っている人には配当（1株4%・最大20%）が銀行から出ます。</li>
+  <li><b>増資</b>：自分の店に止まると、同じエリアの自分の店に増資できます（1回999万円まで）。店価格・買い物料・株価が上がります。</li>
+  <li><b>株</b>：株屋と銀行で売買できます（銀行は通過でも買える）。株価はエリアの店価格の合計で決まり、10株以上の売買で±7%動きます。</li>
+  <li><b>5倍買い</b>：他人の店に止まったら、店価格の5倍で奪えます（持ち主に3倍、2倍は銀行へ）。</li>
+  <li><b>空き地</b>：コンビニ・料金ゲート・ライブハウス・ヘリポート・開運神社・居酒屋・不動産屋から建てられます。自分で止まると特殊能力、他人が止まると特殊な支払い。</li>
+  <li><b>イベント</b>：No.0X〜9X の3枚から1枚。どの番台も良いこと7・悪いこと3。</li>
+  <li><b>カード</b>：カードショップやイベントで入手。最大3枚、1ターン1枚まで。</li>
+  <li><b>お金が足りないとき</b>：株を相場の90%で売り、それでも足りなければ店を競売（落札額の10%は銀行へ）。</li>
+  <li><b>自主競売</b>：サイコロを振る前に、自分の店を競売に出せます（手数料なし・入札なしなら銀行が店価格で買い取り）。</li>
+  <li><b>使えるお金</b>：店の購入・増資・5倍買いに使えるのは「現金＋株の90%」まで。</li>
+  <li><b>勝利</b>：目標金額以上の総資産で銀行に着いたら勝ち。だれかの総資産がマイナスになったらその場で終了し、総資産で順位を決めます。</li>
+  </ol>
+  <p class="small">株価・配当・増資上限・5倍買いの配分などは「いただきストリート」のルールを参考にしています。店名・イベント・建物はオリジナルです。</p>
+  <div class="pbtns"><button class="btn primary" data-close>OK</button></div></div>`, { cls: 'wide' });
+}
+
+// ---------------- メニュー ----------------
+$('#btn-help').onclick = showRules;
+$('#btn-sound').onclick = () => { const on = audio.toggle(); $('#btn-sound').classList.toggle('off', !on); toast(on ? '音 ON' : '音 OFF'); };
+$('#btn-menu').onclick = () => {
+  const m = modal(`<div class="cf"><h3>メニュー</h3>
+    <label class="frm">演出の速さ <span class="seg" id="mn-speed"><button data-v="normal">ふつう</button><button data-v="fast">はやい</button></span></label>
+    <label class="frm">音量 <input type="range" id="mn-vol" min="0" max="1" step="0.05" value="${audio.vol}"></label>
+    <label class="frm"><input type="checkbox" id="mn-bgm" ${audio.bgm ? 'checked' : ''}> BGM</label>
+    ${app.mode === 'host' && app.code ? `<p>部屋コード <b>${app.code}</b></p>` : ''}
+    <div class="pbtns"><button class="btn" data-close>閉じる</button><button class="btn danger" id="mn-quit">タイトルへ戻る</button></div></div>`);
+  const seg = $('#mn-speed');
+  const upd = () => seg.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.v === app.speed));
+  seg.querySelectorAll('button').forEach(b => b.onclick = e => { e.preventDefault(); app.speed = b.dataset.v; LS.set('speed', app.speed); upd(); });
+  upd();
+  $('#mn-vol').oninput = e => audio.setVol(+e.target.value);
+  $('#mn-bgm').onchange = e => audio.setBgm(e.target.checked);
+  $('#mn-quit').onclick = () => confirmBox('タイトルに戻りますか？' + (app.mode === 'host' ? '<br>（ホストが抜けるとゲームが止まります。「前回の続きから」で再開できます）' : ''), () => { m.close(); leaveToTitle(); });
+};
+document.addEventListener('keydown', e => {
+  if (e.target.matches('input, textarea')) return;
+  if (e.code === 'Space') {
+    const b = $('#btn-roll'); if (b && !$('#panel').classList.contains('locked')) { e.preventDefault(); b.click(); }
+  }
+  if (e.key === 'Escape') { $('#modal').hidden = true; }
+});
+
+// ソロの途中再開
+(() => {
+  initTitle();
+  const ss = LS.get('solosave', null);
+  if (ss && ss.s && !ss.s.over) {
+    const b = $('#btn-resume');
+    b.hidden = false; b.textContent = '前回の続きから（ひとり）';
+    b.onclick = () => { audio.unlock(); app.mode = 'solo'; app.lobby = ss.lobby; app.s = ss.s; app.me = 0; app.token = ss.s.seatTokens[0]; sessionStorage.setItem('okuman.tok', app.token); beginGameView(app.s); publish([]); };
+  }
+})();
+// デバッグ用
+window.__ok = { app, E, board, botAction, setAuto(v) { app.autoplay = v; if (app.mode === 'guest') pump(); else scheduleBots(); } };

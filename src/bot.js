@@ -1,0 +1,197 @@
+// ボットの意思決定（ソロ対戦の相手・バランス検証用）
+import { RULES, BUILDINGS, MARKS, CARDS } from './data.js';
+import * as E from './engine.js';
+
+const has = (p, id) => p.cards.includes(id);
+
+function leader(s, pid) {
+  let best = -1, bt = -Infinity;
+  for (const q of s.players) if (q.i !== pid) { const t = E.total(s, q.i); if (t > bt) { bt = t; best = q.i; } }
+  return best;
+}
+function bestShareArea(s, pid) {
+  const p = s.players[pid]; let best = null, bv = 0;
+  for (const a in s.areas) {
+    const own = E.ownedInArea(s, a, pid);
+    const v = own * 3 + p.shares[a] * E.stockPrice(s, a) / 200;
+    if (v > bv) { bv = v; best = a; }
+  }
+  return best || Object.keys(s.areas)[0];
+}
+function rng(s) { return ((s.seq * 2654435761) >>> 0) / 4294967296; }
+
+// 移動先の評価（残り歩数で行ける全ルートを列挙）
+function routeScore(s, pid, path) {
+  const p = s.players[pid];
+  const marks = { ...p.marks };
+  let score = 0, salaryGot = false;
+  for (let k = 0; k < path.length; k++) {
+    const o = s.sq[path[k]];
+    if (o.t === 'check' && !marks[o.mark]) { marks[o.mark] = true; score += 260; }
+    if (o.t === 'bank') {
+      if (MARKS.every(m => marks[m.id])) { score += E.salary(s, pid) + 400; salaryGot = true; for (const m of MARKS) delete marks[m.id]; }
+      else score += 30;
+      if (E.total(s, pid) >= s.target) score += 1e6;
+    }
+    if (k < path.length - 1 && o.t === 'lot' && o.b === 'gate' && o.owner >= 0 && o.owner !== pid) score -= o.fee;
+  }
+  const end = s.sq[path[path.length - 1]];
+  if (end.t === 'shop' || end.t === 'lot') {
+    if (end.owner < 0) score += (end.t === 'lot' ? 120 : 90) * (p.cash > (end.value || 200) ? 1 : 0.2);
+    else if (end.owner === pid) score += 70;
+    else score -= E.rentOf(s, end.i, pid) * 1.2;
+  } else if (end.t === 'event') score += 60;
+  else if (end.t === 'lucky') score += 80;
+  else if (end.t === 'cardshop') score += p.cards.length < 3 ? 30 : 0;
+  else if (end.t === 'stockshop') score += 25;
+  // 次の目標（足りないスタンプ・銀行）への近さ
+  const goal = MARKS.every(m => marks[m.id]) || salaryGot ? [s.bank] : s.sq.filter(o => o.t === 'check' && !marks[o.mark]).map(o => o.i);
+  score -= distTo(s, end.i, goal) * 12;
+  return score;
+}
+function distTo(s, from, goals) {
+  if (!goals.length) return 0;
+  const seen = new Map([[from, 0]]); const q = [from];
+  while (q.length) {
+    const x = q.shift(); if (goals.includes(x)) return seen.get(x);
+    for (const y of s.adj[x]) if (!seen.has(y)) { seen.set(y, seen.get(x) + 1); q.push(y); }
+  }
+  return 99;
+}
+function paths(s, start, prev, left) {
+  const out = [];
+  const go = (pos, pv, n, acc) => {
+    if (n === 0) { out.push(acc); return; }
+    let opts = s.adj[pos].filter(j => j !== pv); if (!opts.length) opts = s.adj[pos];
+    for (const j of opts) { if (out.length > 4000) return; go(j, pos, n - 1, [...acc, j]); }
+  };
+  go(start, prev, left, []);
+  return out;
+}
+export function chooseDir(s, pid, P) {
+  const p = s.players[pid];
+  let best = P.opts[0], bs = -Infinity;
+  for (const first of P.opts) {
+    const ps = paths(s, first, p.pos, P.left - 1).map(x => [first, ...x]);
+    let m = -Infinity; for (const path of ps) m = Math.max(m, routeScore(s, pid, path));
+    if (m > bs) { bs = m; best = first; }
+  }
+  return best;
+}
+
+export function botAction(s, pid) {
+  const P = s.pend, p = s.players[pid];
+  const cash = p.cash, sp = E.spendPower(s, pid);
+  switch (P.type) {
+    case 'pre': {
+      if (!P.afterAuction && cash < 60) {
+        const mine = s.sq.filter(o => o.owner === pid).sort((a, b) => a.value - b.value);
+        if (mine.length && rng(s) < 0.3) return { t: 'auction', i: mine[0].i };
+      }
+      if (!s.usedCard) {
+        const miss = MARKS.filter(m => !p.marks[m.id]);
+        if (has(p, 'wild') && miss.length === 1) return { t: 'card', id: 'wild', m: miss[0].id };
+        const L = leader(s, pid);
+        if (has(p, 'close') && L >= 0) return { t: 'card', id: 'close', p: L };
+        if (has(p, 'snail') && L >= 0) return { t: 'card', id: 'snail', p: L };
+        if (has(p, 'crash') && L >= 0) return { t: 'card', id: 'crash', a: bestShareArea(s, L) };
+        if (has(p, 'boom')) return { t: 'card', id: 'boom', a: bestShareArea(s, pid) };
+        if (has(p, 'bonus') && s.sq.some(o => o.owner === pid)) return { t: 'card', id: 'bonus' };
+        if (has(p, 'bankx') && (miss.length === 0 || E.total(s, pid) >= s.target)) return { t: 'card', id: 'bankx' };
+        if (has(p, 'double') && rng(s) < 0.5) return { t: 'card', id: 'double' };
+        if (has(p, 'high') && rng(s) < 0.4) return { t: 'card', id: 'high' };
+        if (has(p, 'coupon') && rng(s) < 0.4) return { t: 'card', id: 'coupon' };
+        if (has(p, 'pick')) return { t: 'card', id: 'pick', v: 1 + Math.floor(rng(s) * 6) };
+      }
+      return { t: 'roll' };
+    }
+    case 'dir': return { t: 'dir', to: chooseDir(s, pid, P) };
+    case 'buy': return { t: cash >= P.cost ? 'yes' : 'no' };
+    case 'build': {
+      const o = s.sq[P.i];
+      const own = E.ownedInArea(s, o.area, pid);
+      if (own >= 1 && cash >= 1300) return { t: 'build', b: 'conv' };
+      if (cash < 200) return { t: 'no' };
+      const pool = ['shrine', 'shrine', 'heli', 'gate', 'live', 'izaka', 'realty'];
+      return { t: 'build', b: pool[Math.floor(rng(s) * pool.length)] };
+    }
+    case 'invest': {
+      if (cash < 250) return { t: 'no' };
+      let best = P.opts[0], bv = -1;
+      for (const i of P.opts) { const o = s.sq[i]; const v = E.ownedInArea(s, o.area, pid) * 1000 + E.investRoom(s, i); if (v > bv) { bv = v; best = i; } }
+      const amt = Math.min(RULES.investMaxOnce, E.investRoom(s, best), cash - 200);
+      return amt > 0 ? { t: 'invest', i: best, amt } : { t: 'no' };
+    }
+    case 'fivex': {
+      const o = s.sq[P.i];
+      const own = E.ownedInArea(s, o.area, pid), n = E.areaSize(s, o.area);
+      const good = own + 1 >= Math.ceil(n * 0.6);
+      return { t: good && cash - P.cost > 600 ? 'yes' : 'no' };
+    }
+    case 'stock': {
+      if (!P.bought && cash > 500) {
+        const a = bestShareArea(s, pid);
+        const pr = E.stockPrice(s, a);
+        const n = Math.min(RULES.stockMaxBuy, Math.floor((cash - 400) / pr));
+        if (n > 0 && E.ownedInArea(s, a, pid) > 0) return { t: 'buy', a, n };
+      }
+      return { t: 'done' };
+    }
+    case 'cardshop': {
+      if (p.cards.length < RULES.maxCards && cash > 900) {
+        const opts = ['double', 'wild', 'high', 'coupon'].filter(id => CARDS[id].price < cash - 600);
+        if (opts.length) return { t: 'cardBuy', id: opts[Math.floor(rng(s) * opts.length)] };
+      }
+      return { t: 'no' };
+    }
+    case 'event': return { t: 'event', k: Math.floor(rng(s) * 3) };
+    case 'liquidate': return { t: 'auto' };
+    case 'forceSell': {
+      let best = P.opts[0];
+      for (const i of P.opts) if (s.sq[i].value < s.sq[best].value) best = i;
+      return { t: 'pick', i: best };
+    }
+    case 'auction': {
+      const o = s.sq[P.i];
+      const own = E.ownedInArea(s, o.area, pid);
+      if (own >= 1 && cash > P.min * 1.3 + 300) return { t: 'bid', amt: Math.round(P.min * (1 + 0.15 * rng(s))) };
+      if (cash > P.min * 3) return { t: 'bid', amt: P.min };
+      return { t: 'bid', amt: 0 };
+    }
+    case 'warp': case 'warpPick': {
+      const opts = P.opts || s.sq.map(o => o.i).filter(i => !(s.sq[i].t === 'lot' && s.sq[i].b === 'heli'));
+      const full = MARKS.every(m => p.marks[m.id]);
+      if (full && opts.includes(s.bank)) return { t: 'pick', i: s.bank };
+      const ck = opts.find(i => s.sq[i].t === 'check' && !p.marks[s.sq[i].mark]);
+      if (ck != null) return { t: 'pick', i: ck };
+      if (P.type === 'warp') return { t: 'no' };
+      const ev = opts.find(i => s.sq[i].t === 'event');
+      return { t: 'pick', i: ev ?? opts[0] };
+    }
+    case 'liveUp': return { t: cash > 400 ? 'yes' : 'no' };
+    case 'realty': {
+      const opt = P.opts.filter(i => s.sq[i].t === 'shop' && s.sq[i].value <= cash - 200).sort((a, b) => s.sq[b].value - s.sq[a].value)[0];
+      return opt != null ? { t: 'pick', i: opt } : { t: 'no' };
+    }
+    case 'rebuild': {
+      const o = s.sq[P.i];
+      if (o.b !== 'conv' && E.ownedInArea(s, o.area, pid) >= 2 && cash > 2000) return { t: 'build', b: 'conv' };
+      return { t: 'no' };
+    }
+    case 'freeInvest': {
+      let best = P.opts[0];
+      for (const i of P.opts) if (E.investRoom(s, i) > E.investRoom(s, best)) best = i;
+      return { t: 'pick', i: best };
+    }
+    case 'areaPick': return { t: 'pick', a: bestShareArea(s, pid) };
+    case 'playerPick': return { t: 'pick', p: leader(s, pid) };
+  }
+  return { t: 'no' };
+}
+
+// 入力待ちの「担当者」一覧（競売は複数人）
+export function pendingActors(s) {
+  if (!s.pend || s.over) return [];
+  if (s.pend.type === 'auction') return s.pend.actors.filter(j => !(j in s.pend.bids));
+  return [s.pend.actor];
+}

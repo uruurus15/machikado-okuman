@@ -1,0 +1,168 @@
+// まちかど億万長者 — ルール定数・マップ・建物・カード
+// お金の単位は「万円」の整数で持つ（表示時に 億/万 に整形）。
+
+export const RULES = {
+  diceMax: 6,
+  maxCards: 3,
+  stockPriceK: 0.04296,      // 株価 = エリア内の店価格合計 × 0.04296 × 変動率（いたストSP準拠）
+  stockBigTrade: 10,         // 10株以上の売買で変動率 ±7%
+  stockRateStep: 1.07,
+  stockMaxBuy: 99,           // 1回の購入は1エリア・99株まで
+  dividendPerShare: 0.04,    // 配当 1株4%・最大5株分(20%)、株主間で持ち株比率で分配
+  dividendMaxShares: 5,
+  liquidSellRate: 0.9,       // 現金マイナス時の株売却 / 購入可能額の評価 = 相場の90%
+  fiveX: 5, fiveXToOwner: 3, // 5倍買い: 持ち主へ3倍、2倍は銀行へ
+  forcedCut: 0.10,           // 強制競売: 落札額の10%を銀行が回収
+  forcedNoBid: 0.75,         // 強制競売で入札なし → 銀行が店価格の75%で買取
+  investMaxOnce: 999,
+  salaryShopRate: 0.10,      // サラリー = 基本給 + 昇給額×レベル + 店価格合計の10%
+  lotCost: 200,
+  bidSeconds: 20,
+};
+
+// エリアの店数ごとの 買い物料倍率 / 増資限度倍率 (所有数 1..n)
+// 2〜6軒（2軒は独自）
+export const RENT_MULT = {
+  2: [1, 2.5],
+  3: [1, 2, 3.75],
+  4: [1, 1.25, 2.5, 5],
+  5: [1, 1.25, 2, 3.25, 6],
+  6: [1, 1.25, 2, 2.75, 4.25, 6.75],
+};
+export const CAP_MULT = {
+  2: [0.5, 2.5],
+  3: [0.5, 2, 5],
+  4: [0.5, 1, 3, 9],
+  5: [0.5, 1, 3, 9, 11],
+  6: [0.5, 1, 3, 9, 11, 13],
+};
+
+// 基本の買い物料率（店価格が高いほど率が上がる）
+export function rentRate(value) {
+  return Math.min(0.42, 0.16 + value / 4000);
+}
+
+// ---- 空き地に建てられる建物（いたストの空き地施設を参考にした独自版） ----
+export const BUILDINGS = {
+  conv:   { name: 'コンビニ',     cost: 1000, shop: true,
+            own: '普通のお店として増資できる', other: '店価格に応じた買い物料' },
+  gate:   { name: '料金ゲート',   cost: 200,
+            own: '自分の好きな店に増資できる', other: '通過・停止で通行料（通るたび+10万円）' },
+  live:   { name: 'ライブハウス', cost: 200,
+            own: '100万円でランクアップ（3回まで）', other: '入場料 100→500→1000→2000万円' },
+  heli:   { name: 'ヘリポート',   cost: 200,
+            own: '好きなマスへひとっ飛び', other: '持ち主の次のサラリーの10%を払う' },
+  shrine: { name: '開運神社',     cost: 200,
+            own: '自分の総資産の5%をもらえる', other: '自分の総資産の10%をお賽銭' },
+  izaka:  { name: '居酒屋',       cost: 200,
+            own: '他の全員をここに呼び出す', other: '持ち主のレベル×50万円' },
+  realty: { name: '不動産屋',     cost: 200,
+            own: '持ち主のいない店・空き地を買える', other: '自分の店が1ターン休業' },
+};
+export const LIVE_FEES = [100, 500, 1000, 2000];
+
+// ---- チェックポイント（4種のスタンプ） ----
+export const MARKS = [
+  { id: 'sun',    name: '太陽', color: '#ff9f1c' },
+  { id: 'moon',   name: '月',   color: '#6c8cff' },
+  { id: 'star',   name: '星',   color: '#ffd23f' },
+  { id: 'flower', name: '花',   color: '#ff6fae' },
+];
+
+// ---- カード ----
+// shop:true はカードショップで買える。harass:true は他人への妨害（イベント限定・少数）
+export const CARDS = {
+  double: { name: 'ダブルダイス', price: 250, shop: true,  desc: 'サイコロを2個振って進む（2〜12）' },
+  slow:   { name: 'ちどりあしダイス', price: 120, shop: true, desc: '1〜3の目しか出ないサイコロ' },
+  high:   { name: 'ぐんぐんダイス', price: 160, shop: true,  desc: '4〜6の目しか出ないサイコロ' },
+  wild:   { name: 'ワイルドスタンプ', price: 400, shop: true, desc: '足りないスタンプを1つ好きに押す' },
+  coupon: { name: 'お買い物クーポン', price: 180, shop: true, desc: '次の自分の番まで、払う買い物料が半額' },
+  bankx:  { name: '銀行直行便', price: 600, shop: true,    desc: '銀行へワープ（到着扱い）' },
+  pick:   { name: 'えらべるダイス', price: 0, shop: false, desc: '1〜6の好きな目で進む' },
+  boom:   { name: '好景気チケット', price: 0, shop: false, desc: '好きなエリアの株価を10%上げる' },
+  bonus:  { name: '売上倍増デー', price: 0, shop: false,  desc: '次の自分の番まで、自分の店の買い物料が1.5倍' },
+  // 妨害（イベント限定）
+  close:  { name: '臨時休業令', price: 0, shop: false, harass: true, desc: '相手1人の店を、その人の次の番の終わりまで休業させる' },
+  crash:  { name: '株価暴落うわさ', price: 0, shop: false, harass: true, desc: '好きなエリアの株価を10%下げる' },
+  snail:  { name: 'のろのろ呪文', price: 0, shop: false, harass: true, desc: '相手1人の次のサイコロを1〜2にする' },
+};
+
+// ---- マップ ----
+// 1文字1マス。小文字 = そのエリアの店、大文字 = そのエリアの空き地、
+// '#' 銀行, '1'-'4' チェックポイント(太陽/月/星/花), '?' イベント, '$' カードショップ,
+// '%' 株屋, '!' ラッキー, '.' なし
+const M1 = [
+  '?aaa1bbb?',
+  'h...?...c',
+  'h...%...C',
+  'H...?...c',
+  '4$?!#!?%2',
+  'g...?...d',
+  'G...$...d',
+  'g...?...D',
+  '?fff3eEe?',
+];
+
+const M2 = [
+  '?aaAa1bbbb?',
+  'h....$....c',
+  'h....?....C',
+  'H..ii#jj..c',
+  '4!?i...j?!2',
+  'g..Ii?jj..d',
+  'g....%....D',
+  'g....?....d',
+  '?ffFf3eeee?',
+];
+
+export const MAPS = [
+  {
+    id: 'hidamari',
+    name: 'ひだまり商店街',
+    sub: '田の字に通りが交わる、こぢんまりした商店街',
+    grid: M1,
+    startCash: 1500,
+    target: 8000,
+    salaryBase: 400,
+    salaryLevel: 200,
+    theme: { bg1: '#ffe9c7', bg2: '#ffd3a0', road: '#f6e6cf', accent: '#ff8a3d' },
+    areas: {
+      a: { name: 'パン工房通り', color: '#f4a259', shops: [['小麦堂', 80], ['クロワッサン亭', 100], ['こむぎ食堂', 110]] },
+      b: { name: 'お花畑横丁', color: '#f28ab2', shops: [['花の店ミモザ', 90], ['ブーケ工房', 120], ['種屋さん', 100]] },
+      c: { name: '本の小径', color: '#8e7dbe', shops: [['ふるほん堂', 120], ['絵本の森', 150]] },
+      d: { name: '学び舎通り', color: '#5fa8d3', shops: [['えんぴつ文具', 140], ['図書室', 180]] },
+      e: { name: 'おもちゃ大路', color: '#e85d75', shops: [['ブリキ玩具', 170], ['からくり屋', 210]] },
+      f: { name: 'からふる八百屋町', color: '#7bc96f', shops: [['八百屋まるいち', 150], ['くだもの天国', 190], ['朝どれ市場', 210]] },
+      g: { name: 'ほっこり喫茶街', color: '#c08552', shops: [['純喫茶こはく', 230], ['パフェ研究所', 270]] },
+      h: { name: 'きらめき雑貨坂', color: '#3bb3a8', shops: [['ガラス細工', 250], ['宝石箱', 310]] },
+    },
+  },
+  {
+    id: 'bayside',
+    name: 'みなと町ベイサイド',
+    sub: '港をぐるりと囲む大通りと、中央マーケットを結ぶ4本の連絡橋',
+    grid: M2,
+    startCash: 2000,
+    target: 9000,
+    salaryBase: 600,
+    salaryLevel: 300,
+    theme: { bg1: '#cdeffd', bg2: '#8fd3f4', road: '#e9f4f8', accent: '#1e88c8' },
+    areas: {
+      a: { name: '朝市の魚河岸', color: '#4ea8de', shops: [['まぐろ屋', 90], ['かに専門店', 110], ['えび天堂', 100]] },
+      b: { name: '灯台下通り', color: '#f7b267', shops: [['灯台みやげ', 120], ['貝がら細工', 100], ['潮風ベーカリー', 140], ['船乗り食堂', 130]] },
+      c: { name: '赤レンガ倉庫', color: '#c44536', shops: [['レンガ工房', 160], ['倉庫ビストロ', 200]] },
+      d: { name: '浜辺のカフェ通り', color: '#ff8fa3', shops: [['サンセット珈琲', 170], ['ジェラート', 150]] },
+      e: { name: '造船所ストリート', color: '#6d6875', shops: [['船大工', 230], ['ペンキ屋', 190], ['いかり鉄工', 210], ['ロープ商会', 180]] },
+      f: { name: '観覧車ヒル', color: '#9b5de5', shops: [['観覧車チケット', 200], ['メリーゴーランド', 240], ['射的屋', 220]] },
+      g: { name: 'ホテル街', color: '#00a6a6', shops: [['ホテル潮騒', 260], ['スパ・オーシャン', 290], ['レストラン港', 280]] },
+      h: { name: '灯台の丘', color: '#2a9d8f', shops: [['ガラスの灯台', 230], ['夜景テラス', 270]] },
+      i: { name: '中央マーケット', color: '#e9c46a', shops: [['青果ホール', 300], ['中央食堂', 340], ['スパイス商会', 360], ['輸入雑貨', 320]] },
+      j: { name: '豪華客船ターミナル', color: '#ef476f', shops: [['免税店', 360], ['クルーズ予約所', 400], ['船上シアター', 420], ['キャプテンズ', 380], ['ゲームセンター港', 340]] },
+    },
+  },
+];
+
+export const SPECIAL_NAMES = {
+  bank: '銀行', check: 'チェックポイント', event: 'イベント', cardshop: 'カードショップ',
+  stockshop: '株屋', lucky: 'ラッキー',
+};

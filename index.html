@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>まちかど億万長者</title>
+<meta name="description" content="友だちと最大4人で遊べる、お店と株のオンラインすごろく">
+<link rel="icon" href="assets/icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=M+PLUS+Rounded+1c:wght@400;700;800&family=Dela+Gothic+One&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script src="config.js"></script>
+</head>
+<body>
+<div id="app">
+  <!-- タイトル -->
+  <section id="scr-title" class="screen active">
+    <div class="title-bg"></div>
+    <div class="title-box">
+      <h1 class="logo"><span class="logo-sub">お店と株のすごろく</span>まちかど<br>億万長者</h1>
+      <div class="name-row">
+        <label>なまえ <input id="in-name" maxlength="8" placeholder="なまえ"></label>
+      </div>
+      <div class="avatar-pick" id="avatar-pick"></div>
+      <div class="title-btns">
+        <button class="btn big primary" id="btn-solo">ひとりで遊ぶ<small>CPUと対戦</small></button>
+        <button class="btn big" id="btn-host">部屋をつくる<small>友だちを招待</small></button>
+        <div class="join-row">
+          <input id="in-code" maxlength="5" placeholder="部屋コード" autocomplete="off">
+          <button class="btn" id="btn-join">部屋に入る</button>
+        </div>
+        <button class="btn small ghost" id="btn-resume" hidden>前回の続きから（ホスト）</button>
+        <button class="btn small ghost" id="btn-rules">あそびかた</button>
+      </div>
+    </div>
+    <div class="title-foot">v1.0 ・ 通信はP2P（WebRTC） ・ <a href="#" id="lnk-net">通信の設定</a></div>
+  </section>
+
+  <!-- ロビー -->
+  <section id="scr-lobby" class="screen">
+    <div class="lobby">
+      <div class="lobby-head">
+        <h2>ロビー</h2>
+        <div class="room-code" id="room-code" hidden>部屋コード <b id="room-code-v"></b> <button class="btn small" id="btn-copy">URLをコピー</button></div>
+        <div class="net-status" id="net-status"></div>
+      </div>
+      <div class="lobby-body">
+        <div class="lobby-col">
+          <h3>プレイヤー <small>（最大4人・空き席はCPU）</small></h3>
+          <div id="seats" class="seats"></div>
+        </div>
+        <div class="lobby-col">
+          <h3>マップ</h3>
+          <div id="maps" class="maps"></div>
+          <h3>ゲームの速さ</h3>
+          <div class="seg" id="speed-seg">
+            <button data-v="normal" class="on">ふつう</button><button data-v="fast">はやい</button>
+          </div>
+        </div>
+      </div>
+      <div class="lobby-foot">
+        <button class="btn ghost" id="btn-leave">もどる</button>
+        <button class="btn big primary" id="btn-start">ゲーム開始！</button>
+        <div id="lobby-wait" class="lobby-wait" hidden>ホストが開始するのを待っています…</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ゲーム -->
+  <section id="scr-game" class="screen">
+    <header class="hud">
+      <div id="players" class="players"></div>
+      <div class="hud-right">
+        <div class="round" id="round"></div>
+        <button class="icon-btn" id="btn-help" title="あそびかた">?</button>
+        <button class="icon-btn" id="btn-sound" title="音">♪</button>
+        <button class="icon-btn" id="btn-menu" title="メニュー">≡</button>
+      </div>
+    </header>
+    <main class="game-main">
+      <div class="board-wrap" id="board-wrap">
+        <div class="board-bg" id="board-bg"></div>
+        <svg id="board" class="board"></svg>
+        <div id="fxlayer" class="fxlayer"></div>
+        <div id="dice" class="dice-layer"></div>
+        <div id="banner" class="banner"></div>
+      </div>
+      <aside class="side">
+        <div id="panel" class="panel"></div>
+        <div class="tabs">
+          <button data-tab="stocks" class="on">株価</button><button data-tab="log">ログ</button><button data-tab="rank">順位</button>
+        </div>
+        <div id="tab-stocks" class="tabpane on"></div>
+        <div id="tab-log" class="tabpane"></div>
+        <div id="tab-rank" class="tabpane"></div>
+      </aside>
+    </main>
+    <div id="tip" class="tip" hidden></div>
+  </section>
+
+  <div id="modal" class="modal" hidden><div class="modal-box" id="modal-box"></div></div>
+  <div id="toast" class="toast"></div>
+</div>
+<script type="module" src="src/app.js"></script>
+</body>
+</html>

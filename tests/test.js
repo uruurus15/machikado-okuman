@@ -1,0 +1,97 @@
+// node tests/test.js [games]
+// ルールの不変条件チェック + ボット4人の自動対戦でバランス統計を出す
+import * as E from '../src/engine.js';
+import { botAction, pendingActors } from '../src/bot.js';
+import { EVENTS } from '../src/events.js';
+import { CARDS, MAPS, RULES } from '../src/data.js';
+
+let fails = 0;
+const ok = (c, m) => { if (!c) { fails++; console.log('  NG:', m); } };
+
+// --- 1. データの検査 ---
+console.log('[data]');
+ok(EVENTS.length === 100, 'イベントは100種');
+for (let g = 0; g < 10; g++) {
+  const grp = EVENTS.slice(g * 10, g * 10 + 10);
+  const pos = grp.filter(e => e.s > 0).length, neg = grp.filter(e => e.s < 0).length;
+  ok(pos === 7 && neg === 3, `No.${g}X はプラス7・マイナス3 (実際 ${pos}/${neg})`);
+}
+const harass = Object.entries(CARDS).filter(([, c]) => c.harass);
+ok(harass.every(([, c]) => !c.shop), '妨害カードはショップで売らない');
+ok(harass.length <= 3, '妨害カードは少数');
+const harassEvents = EVENTS.filter(e => e.e.k === 'card' && CARDS[e.e.id].harass).length + EVENTS.filter(e => e.e.k === 'crashSelf').length;
+ok(harassEvents >= 1 && harassEvents <= 4, `妨害カードが出るイベントは少数 (${harassEvents})`);
+for (const M of MAPS) {
+  const { sq, adj, areas } = E.buildMap(M.id);
+  const lots = sq.filter(o => o.t === 'lot').length;
+  ok(lots / sq.length >= 0.08 && lots / sq.length <= 0.12, `${M.name}: 空き地 ${lots}/${sq.length} ≒10%`);
+  ok(adj.every(a => a.length >= 2), `${M.name}: 行き止まりなし`);
+  ok(adj.filter(a => a.length >= 3).length >= 3, `${M.name}: 分岐が3つ以上`);
+  ok(Object.values(areas).every(A => A.tiles.length >= 2 && A.tiles.length <= 6), `${M.name}: エリアは2〜6マス`);
+  ok(['sun', 'moon', 'star', 'flower'].every(m => sq.some(o => o.mark === m)), `${M.name}: スタンプ4種`);
+  // 連結
+  const seen = new Set([0]); const q = [0];
+  while (q.length) { const x = q.shift(); for (const y of adj[x]) if (!seen.has(y)) { seen.add(y); q.push(y); } }
+  ok(seen.size === sq.length, `${M.name}: 全マス連結`);
+}
+
+// --- 2. 自動対戦 ---
+function play(mapId, seed, nPlayers = 4, opts = {}) {
+  const s = E.newGame({ mapId, seed, players: Array.from({ length: nPlayers }, (_, i) => ({ name: 'B' + i, bot: true })) });
+  const st = { fivex: 0, auctions: 0, forced: 0, events: 0, cardsUsed: 0, maxRound: 0, buyNegative: 0 };
+  let steps = 0;
+  while (!s.over) {
+    if (++steps > 60000) throw new Error('too many steps seed=' + seed);
+    const acts = pendingActors(s);
+    if (!acts.length) throw new Error('stuck: no actor ' + JSON.stringify(s.pend) + ' q=' + JSON.stringify(s.q));
+    const pid = acts[0];
+    const P = s.pend;
+    const before = P.type;
+    // 不変条件: 購入・増資・5倍買いで店の強制売却は起きない
+    const a = botAction(s, pid);
+    const r = E.dispatch(s, pid, a);
+    if (!r.ok) {
+      // ボットが不正手を出したら pass 系で回避
+      const fb = { pre: { t: 'roll' }, stock: { t: 'done' }, auction: { t: 'bid', amt: 0 }, event: { t: 'event', k: 0 }, liquidate: { t: 'auto' } }[before] || { t: 'no' };
+      const r2 = E.dispatch(s, pid, fb);
+      if (!r2.ok) throw new Error(`bot error ${before} ${JSON.stringify(a)} -> ${r.err} / fb ${r2.err}`);
+    }
+    if (['buy', 'invest', 'fivex', 'build', 'rebuild', 'realty'].includes(before) && s.pend && s.pend.type === 'forceSell') st.buyNegative++;
+    for (const f of s.fx) {
+      if (f.t === 'fivex') st.fivex++;
+      if (f.t === 'auction') { st.auctions++; if (f.forced) st.forced++; }
+      if (f.t === 'event') st.events++;
+      if (f.t === 'usecard') st.cardsUsed++;
+    }
+    for (const p of s.players) if (!Number.isFinite(p.cash) || !Number.isInteger(p.cash)) throw new Error('cash not int ' + p.cash);
+    for (const o of s.sq) if (o.area && !Number.isFinite(o.value)) throw new Error('value NaN');
+    if (s.pend && s.pend.type === 'pre') {
+      for (const p of s.players) ok(p.cards.length <= RULES.maxCards, 'カード3枚以下');
+      ok(s.players[s.cur].cash >= 0, '手番開始時の現金は0以上');
+    }
+    // JSON化できること（通信で送るため）
+    if (steps % 500 === 0) JSON.parse(JSON.stringify(s));
+  }
+  st.maxRound = s.round;
+  st.reason = s.over.reason;
+  st.turns = s.turn;
+  st.winnerTotal = E.total(s, s.over.ranking[0].i);
+  return st;
+}
+
+for (const M of MAPS) {
+  const N = +process.argv[2] || 40;
+  const R = [];
+  const t0 = Date.now();
+  for (let k = 0; k < N; k++) R.push(play(M.id, 1000 + k));
+  const avg = f => (R.reduce((a, r) => a + f(r), 0) / R.length);
+  const med = f => { const v = R.map(f).sort((a, b) => a - b); return v[v.length >> 1]; };
+  const tgt = R.filter(r => r.reason === 'target').length;
+  console.log(`[${M.name}] ${N}試合 ${Date.now() - t0}ms`);
+  console.log(`  ラウンド 平均${avg(r => r.maxRound).toFixed(1)} 中央${med(r => r.maxRound)} 最小${Math.min(...R.map(r => r.maxRound))} 最大${Math.max(...R.map(r => r.maxRound))}`);
+  console.log(`  目標達成で終了 ${tgt}/${N}  破産で終了 ${N - tgt}/${N}`);
+  console.log(`  5倍買い/試合 ${avg(r => r.fivex).toFixed(2)}  競売 ${avg(r => r.auctions).toFixed(2)} (強制 ${avg(r => r.forced).toFixed(2)})  イベント ${avg(r => r.events).toFixed(1)}  カード使用 ${avg(r => r.cardsUsed).toFixed(1)}`);
+  ok(R.every(r => r.buyNegative === 0), '購入・増資が原因の強制競売は起きない');
+}
+console.log(fails ? `\n${fails} 件NG` : '\nすべてOK');
+process.exit(fails ? 1 : 0);
