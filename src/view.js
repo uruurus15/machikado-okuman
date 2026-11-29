@@ -190,7 +190,7 @@ export class BoardView {
     for (const { i, c, label } of list) {
       const o = this.s.sq[i];
       const r = el('rect', { x: o.x * TS - 4, y: o.y * TS - 4, width: TW + 8, height: TW + 8, rx: 20, class: cls + (c ? ' ' + c : '') }, this.gHi);
-      if (label) { const t = el('text', { x: o.x * TS + TW / 2, y: o.y * TS - 10, class: 'hl-label' }, this.gHi); t.textContent = label; }
+      if (label) { const t = el('text', { x: o.x * TS + TW / 2, y: o.y * TS - 8, class: 'hl-label' + (c && c.includes('danger') ? ' danger' : '') }, this.gHi); t.textContent = label; }
     }
   }
   flash(i) {

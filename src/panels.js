@@ -92,6 +92,11 @@ const PANELS = {
     const cards = p.cards.map((id, k) => `<button class="hand-card ${s.usedCard ? 'off' : ''}" data-card="${id}" data-k="${k}" title="${esc(CARDS[id].desc)}">
       <img src="${IMG.card(id)}"><span>${esc(CARDS[id].name)}</span></button>`).join('');
     const props = s.sq.filter(o => o.owner === me).length;
+    // 前の自分の番のあとに起きたこと（ログから）
+    const LT = s.logTurn || [];
+    const myLast = s.turn - s.players.length;
+    const since = s.log.map((t, k) => [t, LT[k]]).filter(([t, tn]) => tn != null && tn > myLast && tn < s.turn && !/のサイコロ/.test(t)).map(([t]) => t);
+    const recap = since.length ? `<details class="recap"><summary>前の番からの出来事（${since.length}件）</summary><ul>${since.slice(-12).map(t => `<li>${esc(t)}</li>`).join('')}</ul></details>` : '';
     root.appendChild(h(`<div>
       ${head('あなたの番です', goal)}
       ${reach}
@@ -99,6 +104,7 @@ const PANELS = {
       ${p.cards.length ? `<div class="hand">${cards}</div><div class="pnote small">${s.usedCard ? 'このターンはもうカードを使いました' : 'カードは1ターンに1枚使えます（クリックで使用）'}</div>` : '<div class="pnote small">カードはありません（最大3枚）</div>'}
       <div id="card-sub"></div>
       ${props ? `<button class="linkbtn" id="btn-auc">自分の物件を競売に出す…</button>` : ''}
+      ${recap}
     </div>`));
     root.querySelector('#btn-roll').addEventListener('click', () => ctx.act({ t: 'roll' }));
     const sub = root.querySelector('#card-sub');

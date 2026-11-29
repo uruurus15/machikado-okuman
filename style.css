@@ -411,3 +411,22 @@ details.rebuild summary { cursor: pointer; color: var(--ink2); }
 
 .icon-btn.txt { font-size: 15px; }
 .icon-btn.on { background: var(--pri); color: #fff; }
+
+.hl.end.danger { fill: rgba(224, 70, 78, .22); stroke: var(--bad); }
+.hl-label { paint-order: stroke; stroke: #fff; stroke-width: 5px; }
+.hl-label.danger { fill: var(--bad); font-size: 19px; }
+.recap { margin-top: 8px; font-size: 12px; background: var(--cream); border-radius: 10px; padding: 6px 10px; }
+.recap summary { cursor: pointer; font-weight: 700; color: var(--ink2); }
+.recap ul { margin: 6px 0 0; padding-left: 16px; line-height: 1.6; }
+/* 中くらいの幅（ウィンドウ半分など）: プレイヤー欄を詰める */
+@media (max-width: 1180px) and (min-width: 561px) {
+  .pcard { padding: 4px 6px 4px 4px; gap: 6px; }
+  .pc-av { width: 44px; height: 44px; }
+  .pc-main { font-size: 11px; white-space: nowrap; overflow: hidden; }
+  .pc-name { font-size: 12px; }
+  .pc-cash b { font-size: 12px; }
+  .pc-cards { display: none; }
+  .pc-marks img { width: 15px; height: 15px; }
+  .pc-row { flex-wrap: nowrap; }
+  .round { padding: 2px 6px; }
+}

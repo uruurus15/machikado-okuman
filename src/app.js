@@ -280,7 +280,7 @@ function publish(fx) {
 }
 // ゲストに送る状態: ログを短くし、他人の入札額とイベントの中身の番号は伏せる
 function slim(s) {
-  const o = { ...s, log: s.log.slice(-40) };
+  const o = { ...s, log: s.log.slice(-40), logTurn: (s.logTurn || []).slice(-40) };
   if (s.pend?.type === 'auction') o.pend = { ...s.pend, bids: Object.fromEntries(Object.keys(s.pend.bids).map(k => [k, true])) };
   if (s.pend?.type === 'event') o.pend = { ...s.pend, opts: s.pend.opts.map(no => Math.floor(no / 10) * 10) };
   return o;
@@ -825,7 +825,19 @@ const panelCtx = {
     const base = P.opts.map(i => ({ i, c: 'arrow' }));
     if (j == null) { board.hilite(base, 'hl'); return; }
     const ends = reachable(s, j, s.players[P.actor].pos, P.left - 1);
-    board.hilite([...base, ...[...ends].map(i => ({ i, c: 'end' }))], 'hl');
+    board.hilite([...base, ...[...ends].map(i => {
+      const o = s.sq[i];
+      let label = '', c = 'end';
+      if ((o.t === 'shop' || o.t === 'lot') && o.owner >= 0 && o.owner !== P.actor) {
+        const r = E.rentOf(s, i, P.actor);
+        if (o.b === 'realty') label = '休業';
+        else if (o.b === 'shrine') label = '資産10%';
+        else if (r > 0) label = '-' + shortYen(r);
+        c = 'end danger';
+      } else if ((o.t === 'shop' || o.t === 'lot') && o.owner < 0) label = '空き';
+      else if (o.t === 'bank') label = '銀行';
+      return { i, c, label };
+    })], 'hl');
   },
   startCountdown(root) {
     clearInterval(app.cdTimer);

@@ -165,7 +165,10 @@ function rank(s) {
 }
 
 // ---------------- ログ・演出 ----------------
-function log(s, text) { s.log.push(text); if (s.log.length > 120) s.log.shift(); }
+function log(s, text) {
+  s.log.push(text); (s.logTurn = s.logTurn || []).push(s.turn);
+  if (s.log.length > 120) { s.log.shift(); s.logTurn.shift(); }
+}
 function fx(s, o) { s.fx.push(o); }
 const pn = (s, pid) => s.players[pid].name;
 export function yen(n) {

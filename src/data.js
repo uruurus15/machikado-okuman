@@ -2,7 +2,7 @@
 // お金の単位は「万円」の整数で持つ（表示時に 億/万 に整形）。
 
 // 通信の互換性チェック用（ルールやデータを変えたら上げる）
-export const VERSION = '2026.11.29m';
+export const VERSION = '2026.11.29o';
 
 export const RULES = {
   diceMax: 6,
