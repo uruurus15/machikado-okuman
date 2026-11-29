@@ -733,7 +733,7 @@ function tileText(s, i) {
     event: '止まるとイベント。3枚から1枚選びます（10の位だけ見えます）。',
     cardshop: '止まるとカードを買えます（最大3枚）。',
     stockshop: '止まると株の売買ができます。',
-    lucky: '止まるとサラリーの20〜50%のボーナス。',
+    lucky: '止まるとサラリーの10〜25%のボーナス。',
   };
   return `<div class="tip-h">${esc(tileName(s, i))}</div><div>${D[o.t] || ''}</div>`;
 }
@@ -837,4 +837,4 @@ document.addEventListener('keydown', e => {
   }
 })();
 // デバッグ用
-window.__ok = { app, E, board, botAction, setAuto(v) { app.autoplay = v; if (app.mode === 'guest') pump(); else scheduleBots(); } };
+window.__ok = { app, E, board, botAction, render: () => renderAll(app.view), setAuto(v) { app.autoplay = v; if (app.mode === 'guest') pump(); else scheduleBots(); } };

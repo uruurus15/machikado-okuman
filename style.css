@@ -83,7 +83,7 @@ input { font: inherit; }
 .seat-n { font-weight: 800; flex: 1; }
 .seat-n small { font-weight: 400; color: var(--ink2); margin-left: 4px; }
 .tag { font-size: 11px; background: var(--cream); border-radius: 999px; padding: 2px 8px; font-weight: 700; }
-.maps { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.maps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
 .mapcard { text-align: left; border: 3px solid transparent; background: #fff; border-radius: 18px; padding: 12px; box-shadow: var(--sh2); }
 .mapcard.on { border-color: var(--pri); }
 .mapcard:disabled { opacity: 1; cursor: default; }
@@ -183,7 +183,7 @@ input { font: inherit; }
 
 /* ---------- 右パネル ---------- */
 .side { display: flex; flex-direction: column; gap: 8px; min-height: 0; }
-.panel { background: var(--paper); border-radius: 20px; padding: 14px; box-shadow: var(--sh); max-height: 62%; overflow: auto; flex: none; transition: opacity .2s; }
+.panel { background: var(--paper); border-radius: 20px; padding: 14px; box-shadow: var(--sh); max-height: 72%; overflow: auto; flex: none; transition: opacity .2s; }
 .panel:empty { display: none; }
 .panel.locked { opacity: .5; pointer-events: none; }
 .ph-t { font-weight: 800; font-size: 18px; }
@@ -223,7 +223,7 @@ input { font: inherit; }
 .bgrid.small .bcard { grid-template-columns: 1fr; text-align: center; justify-items: center; }
 .bc-n { font-weight: 800; font-size: 13px; }
 .bc-n span { display: block; font-size: 11px; color: var(--pri); }
-.bc-d { grid-column: 1 / -1; font-size: 10.5px; color: var(--ink2); line-height: 1.35; margin-top: 3px; }
+.bc-d { grid-column: 1 / -1; font-size: 11.5px; color: var(--ink2); line-height: 1.35; margin-top: 3px; }
 .ilist { display: flex; flex-direction: column; gap: 4px; margin: 8px 0; max-height: 170px; overflow: auto; }
 .irow { display: flex; justify-content: space-between; align-items: center; border: 2px solid var(--line); background: #fff; border-radius: 10px; padding: 6px 10px; border-left: 6px solid var(--ac); font-size: 13px; }
 .irow.on, .irow:hover { border-color: var(--pri); border-left-color: var(--ac); background: #fff4ea; }
@@ -329,7 +329,9 @@ details.rebuild summary { cursor: pointer; color: var(--ink2); }
 @media (max-width: 980px) {
   html, body { overflow: auto; }
   #scr-game.active { height: auto; min-height: 100%; }
-  .players { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .hud { flex-wrap: wrap; }
+  .players { order: 2; flex: none; width: 100%; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .hud-right { width: 100%; justify-content: flex-end; }
   .game-main { grid-template-columns: 1fr; }
   .board-wrap { height: 92vw; max-height: 70vh; }
   .panel { max-height: none; }
@@ -355,3 +357,12 @@ details.rebuild summary { cursor: pointer; color: var(--ink2); }
 .board.compact .tile-name { display: none; }
 .board.compact .tile-price, .board.compact .tile-rent { font-size: 26px; }
 .board.compact .tile-label { font-size: 21px; }
+@media (max-width: 560px) {
+  .pc-av { width: 42px; height: 42px; }
+  .pc-main { font-size: 11px; }
+  .pc-tot, .pc-cards { display: none; }
+  .pc-name { font-size: 12px; }
+  .maps { grid-template-columns: 1fr; }
+  .lobby { padding: 14px; }
+  .bgrid { grid-template-columns: 1fr; }
+}

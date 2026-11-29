@@ -116,10 +116,12 @@ export function botAction(s, pid) {
       return { t: 'build', b: pool[Math.floor(rng(s) * pool.length)] };
     }
     case 'invest': {
-      if (cash < 250) return { t: 'no' };
+      if (cash < 150) return { t: 'no' };
       let best = P.opts[0], bv = -1;
       for (const i of P.opts) { const o = s.sq[i]; const v = E.ownedInArea(s, o.area, pid) * 1000 + E.investRoom(s, i); if (v > bv) { bv = v; best = i; } }
-      const amt = Math.min(RULES.investMaxOnce, E.investRoom(s, best), cash - 200);
+      const bo = s.sq[best];
+      const insider = p.shares[bo.area] >= 10 || E.ownedInArea(s, bo.area, pid) >= 2;
+      const amt = Math.min(RULES.investMaxOnce, E.investRoom(s, best), cash - (insider ? 50 : 150));
       return amt > 0 ? { t: 'invest', i: best, amt } : { t: 'no' };
     }
     case 'fivex': {
@@ -129,11 +131,14 @@ export function botAction(s, pid) {
       return { t: good && cash - P.cost > 600 ? 'yes' : 'no' };
     }
     case 'stock': {
-      if (!P.bought && cash > 500) {
+      if (!P.bought) {
         const a = bestShareArea(s, pid);
         const pr = E.stockPrice(s, a);
-        const n = Math.min(RULES.stockMaxBuy, Math.floor((cash - 400) / pr));
-        if (n > 0 && E.ownedInArea(s, a, pid) > 0) return { t: 'buy', a, n };
+        const own = E.ownedInArea(s, a, pid);
+        // 2軒以上持つエリアは「株を買ってから増資」狙いで積極的に、それ以外は余裕があるときだけ
+        const keep = own >= 2 ? 300 : 900;
+        const n = Math.min(RULES.stockMaxBuy, Math.floor((cash - keep) / pr));
+        if (n > 0 && own > 0) return { t: 'buy', a, n };
       }
       return { t: 'done' };
     }

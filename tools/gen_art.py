@@ -28,6 +28,10 @@ add('bg_bayside', 'Top-down aerial view map background of a sunny harbor town: t
     'sandy beaches, docks and piers, a little lighthouse in a corner, the center is a calm open plaza with light paving, '
     'very soft and low-contrast so that game tiles can be placed on top. ' + STYLE, '1:1')
 
+add('bg_onsen', 'Top-down aerial view map background of a snowy Japanese hot spring town: soft white snow fields, pine trees with snow, '
+    'small steaming hot spring pools and ryokan rooftops around the edges, a frozen stream, the center is a calm open snowy plaza, '
+    'very soft and low-contrast so that game tiles can be placed on top. ' + STYLE, '1:1')
+
 AV = [
     ('av0', 'a cheerful calico cat shopkeeper wearing a red apron and holding a gold coin'),
     ('av1', 'a friendly shiba inu dog merchant wearing a blue happi coat and holding a small abacus'),
@@ -80,6 +84,17 @@ ICONS = {
     'a_bayside_h': 'a small hilltop lighthouse cafe with a night-view terrace',
     'a_bayside_i': 'a small market hall with fruit and spice stalls under a big roof',
     'a_bayside_j': 'a small luxury cruise ship terminal with a white cruise ship',
+    # ゆけむり温泉郷
+    'a_onsen_a': 'a small foot-bath tea house with steam rising and a little bench',
+    'a_onsen_b': 'a small snowy alley shop selling warm amazake drinks with a snowman beside it',
+    'a_onsen_h': 'a small traditional Japanese ryokan inn with a tiled roof covered in snow and warm lantern light',
+    'a_onsen_c': 'a small folk craft souvenir shop with kokeshi dolls lined up in the window',
+    'a_onsen_i': 'a small morning market stall with mountain vegetables and grilled river fish on skewers',
+    'a_onsen_j': 'a small steaming outdoor hot spring bath surrounded by rocks and snow',
+    'a_onsen_f': 'a small ski rental hut with skis and snowboards standing outside in the snow',
+    'a_onsen_e': 'a small retro game hall with a shooting gallery and a ping-pong table',
+    'a_onsen_g': 'a small tea room in a bamboo grove with a stone lantern',
+    'a_onsen_d': 'a small ropeway station with a red cable car going up a snowy mountain',
     # カード
     'c_double': 'two cute white dice bouncing together with motion sparkles',
     'c_slow': 'a wobbly sleepy dice with a snail on top',

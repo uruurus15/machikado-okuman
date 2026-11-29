@@ -1,5 +1,5 @@
 // 右側の操作パネル（入力待ちの種類ごと）
-import { RULES, BUILDINGS, CARDS, MARKS, LIVE_FEES, RENT_MULT } from './data.js';
+import { RULES, BUILDINGS, CARDS, MARKS, LIVE_FEES, RENT_MULT, rentRate } from './data.js';
 import { EVENT_GROUPS } from './events.js';
 import * as E from './engine.js';
 import { IMG, yen, shortYen } from './view.js';
@@ -140,7 +140,7 @@ const PANELS = {
   buy(root, s, me, P, ctx) {
     const o = s.sq[P.i];
     const n = E.areaSize(s, o.area), c = E.ownedInArea(s, o.area, me) + 1;
-    const rentAfter = Math.round(o.value * (Math.min(0.42, 0.16 + o.value / 4000)) * RENT_MULT[n][c - 1]);
+    const rentAfter = Math.round(o.value * rentRate(o.value) * RENT_MULT[n][c - 1]);
     root.appendChild(h(`<div>${head('空いているお店です')}
       ${shopCard(s, P.i, `<div class="sc-meta">買うと買い物料 <b>${yen(rentAfter)}</b>（エリア${c}/${n}軒）</div><div class="sc-own">${areaOwners(s, o.area)}</div>`)}
       ${spendLine(s, me, P.cost)}

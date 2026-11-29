@@ -287,7 +287,7 @@ const TASK = {
       case 'cardshop': ask(s, { type: 'cardshop', actor: pid }); break;
       case 'stockshop': ask(s, { type: 'stock', actor: pid, sell: true, bought: false, where: 'stockshop' }); break;
       case 'lucky': {
-        const amt = Math.round(salary(s, pid) * (0.2 + 0.1 * ri(s, 4)));
+        const amt = Math.round(salary(s, pid) * (0.1 + 0.05 * ri(s, 4)));
         gain(s, pid, amt, 'ラッキー'); log(s, `${p.name}はラッキー！${yen(amt)}`);
         break;
       }

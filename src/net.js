@@ -33,11 +33,22 @@ export function makeCode() {
 
 export class Host {
   constructor(code, on) { this.code = code; this.on = on; this.conns = new Map(); }
-  async open() {
+  async open(tries = 8) {
+    for (let k = 0; ; k++) {
+      try { return await this.open1(); }
+      catch (e) {
+        // 再読み込み直後は前のIDがサーバーに残っていることがあるので待って再試行
+        if (e && e.type === 'unavailable-id' && k < tries) { try { this.peer.destroy(); } catch {} await new Promise(r => setTimeout(r, 3000)); continue; }
+        throw e;
+      }
+    }
+  }
+  async open1() {
     const ice = await iceServers();
     return new Promise((res, rej) => {
       this.peer = new Peer(PREFIX + this.code, { config: { iceServers: ice }, debug: 1 });
-      this.peer.on('open', () => res());
+      this.opened = false;
+      this.peer.on('open', () => { this.opened = true; res(); });
       this.peer.on('error', e => { if (!this.opened) rej(e); else this.on.error?.(e); });
       this.peer.on('connection', conn => {
         conn.on('open', () => { this.conns.set(conn.peer, conn); });
@@ -46,7 +57,6 @@ export class Host {
         conn.on('error', () => { this.conns.delete(conn.peer); this.on.close?.(conn); });
       });
       this.peer.on('disconnected', () => { try { this.peer.reconnect(); } catch {} });
-      setTimeout(() => { this.opened = true; }, 0);
     });
   }
   send(conn, msg) { try { if (conn.open) conn.send(msg); } catch (e) { console.warn(e); } }
