@@ -75,7 +75,7 @@ function wire(root, ctx) {
 }
 function shopCard(s, i, extra = '') {
   const o = s.sq[i], A = s.areas[o.area];
-  const icon = o.t === 'lot' ? (o.b ? IMG.b(o.b) : IMG.sp('lot')) : IMG.area(s.mapId, o.area);
+  const icon = o.t === 'lot' ? (o.b ? IMG.b(o.b) : IMG.sp('lot')) : IMG.area(s.mapId, o.area, A.icon);
   const own = o.owner >= 0 ? s.players[o.owner] : null;
   return `<div class="shopcard" style="--ac:${A.color}">
     <img src="${icon}"><div><div class="sc-area">${esc(A.name)}</div><div class="sc-name">${esc(o.name)}</div>
@@ -411,7 +411,7 @@ const PANELS = {
 
 function tileName(s, i) {
   const o = s.sq[i];
-  return o.t === 'check' ? MARKS.find(m => m.id === o.mark).name + 'のチェックポイント' : { bank: '銀行', event: 'イベント', cardshop: 'カードショップ', stockshop: '株屋', lucky: 'ラッキー' }[o.t] || '';
+  return o.t === 'check' ? MARKS.find(m => m.id === o.mark).name + 'のチェックポイント' : { bank: '銀行', event: 'イベント', cardshop: 'カードショップ', stockshop: '株屋', lucky: 'ラッキー', warp: 'ワープ' }[o.t] || '';
 }
 export { tileName };
 

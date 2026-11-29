@@ -493,3 +493,18 @@ details.rebuild summary { cursor: pointer; color: var(--ink2); }
   #scr-game .pcard.cur { transform: translateX(3px); }
   #scr-game .pcard.cur::before { content: '▶'; top: 22px; left: -15px; }
 }
+
+/* マップ選択（18種類） */
+.maps { grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); max-height: 46vh; overflow: auto; padding: 4px; gap: 8px; }
+.mapcard { padding: 8px; border-radius: 14px; }
+.mc-prev { padding: 5px; border-radius: 10px; }
+.mc-prev svg { height: 74px; }
+.mc-n { font-size: 13.5px; line-height: 1.25; margin-top: 4px; }
+.mc-tags { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 3px; }
+.mc-tags i { font-style: normal; font-size: 10px; background: #f6ecdd; color: var(--ink2); border-radius: 6px; padding: 0 5px; }
+.mapcard.on .mc-tags i { background: var(--pri); color: #fff; }
+.map-detail { margin: 6px 2px 4px; font-size: 13px; line-height: 1.5; }
+@media (max-width: 700px) { .maps { grid-template-columns: repeat(2, 1fr); } }
+/* 一方通行の矢印・ワープ */
+.oneway { fill: #ff8a3d; stroke: #fff; stroke-width: 4; stroke-linejoin: round; }
+.oneways { pointer-events: none; }

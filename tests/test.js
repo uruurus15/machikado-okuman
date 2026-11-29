@@ -22,11 +22,20 @@ ok(harass.length <= 3, '妨害カードは少数');
 const harassEvents = EVENTS.filter(e => e.e.k === 'card' && CARDS[e.e.id].harass).length + EVENTS.filter(e => e.e.k === 'crashSelf').length;
 ok(harassEvents >= 1 && harassEvents <= 4, `妨害カードが出るイベントは少数 (${harassEvents})`);
 for (const M of MAPS) {
-  const { sq, adj, areas } = E.buildMap(M.id);
+  const { sq, adj, links, areas } = E.buildMap(M.id);
   const lots = sq.filter(o => o.t === 'lot').length;
   ok(lots / sq.length >= 0.08 && lots / sq.length <= 0.15, `${M.name}: 空き地 ${lots}/${sq.length} ≒10〜13%`);
-  ok(adj.every(a => a.length >= 2), `${M.name}: 行き止まりなし`);
-  ok(adj.filter(a => a.length >= 3).length >= 3, `${M.name}: 分岐が3つ以上`);
+  // 一方通行があるので「出口が1つ以上・入口が1つ以上」で行き止まりを判定
+  const indeg = sq.map(() => 0); adj.forEach(a => a.forEach(j => indeg[j]++));
+  ok(adj.every(a => a.length >= 1) && indeg.every(n => n >= 1), `${M.name}: 行き止まりなし`);
+  ok(sq.every((o, i) => links[i].length >= 2), `${M.name}: 袋小路なし`);
+  ok(links.filter(a => a.length >= 3).length >= 3, `${M.name}: 分岐が3つ以上`);
+  // どのマスからでも、どのマスへも行ける（一方通行・ワープ込み）
+  const reachAll = from => { const sn = new Set([from]); const q = [from]; while (q.length) { const x = q.shift(); for (const y of adj[x]) if (!sn.has(y)) { sn.add(y); q.push(y); } } return sn.size === sq.length; };
+  ok(sq.every((o, i) => reachAll(i)), `${M.name}: 一方通行でも全マスに行ける`);
+  ok(sq.filter(o => o.t === 'bank').length === 1, `${M.name}: 銀行は1つ`);
+  const bk = sq.findIndex(o => o.t === 'bank');
+  ok(links[bk].every(j => sq[j].t === 'shop' || sq[j].t === 'lot' || sq[j].t === 'warp'), `${M.name}: 銀行のとなりは店`);
   ok(Object.values(areas).every(A => A.tiles.length >= 2 && A.tiles.length <= 6), `${M.name}: エリアは2〜6マス`);
   ok(['sun', 'moon', 'star', 'flower'].every(m => sq.some(o => o.mark === m)), `${M.name}: スタンプ4種`);
   // 連結
@@ -183,6 +192,25 @@ console.log('[rebuild / new cards / all lots]');
   ok(E.convCost(l6) === Math.round(l6.land * RULES.allLotsConv / 10) * 10 && E.buildCost(l6, 'gate') === 200, '全部空き地: コンビニは場所で値段が変わる');
   ok(landAt(s6, l6.i).ok && s6.pend && s6.pend.type === 'build', '全部空き地: 止まると建てられる');
   ok(E.dispatch(s6, 0, { t: 'build', b: 'conv' }).ok ? l6.value === E.convCost(l6) : s6.players[0].cash < E.convCost(l6), '全部空き地: コンビニの店価格は建設費');
+}
+
+// --- 1f. ワープと一方通行（追加マップ） ---
+console.log('[warp / one-way]');
+{
+  const { sq, adj, links } = E.buildMap('sazanami');
+  const w = sq.filter(o => o.t === 'warp');
+  ok(w.length === 8 && w.every(o => adj[o.i].includes(o.warp) && sq[o.warp].warp === o.i), 'ワープは2マスずつ組になって1歩でつながる');
+  const k = E.buildMap('kaido');
+  const t = k.sq.find(o => o.x === 2 && o.y === 0);
+  ok(k.adj[t.i].length === 1 && k.sq[k.adj[t.i][0]].x === 3, '一方通行のマスは矢印の向きにしか進めない');
+  ok(k.links[t.i].length === 2, '道としては両どなりとつながっている');
+  // ワープを通って進む: さざなみ諸島で、ワープのとなりからワープへ入ると、次の1歩で相方へ
+  const s = E.newGame({ mapId: 'sazanami', seed: 31, players: [{ name: 'A' }, { name: 'B' }] });
+  const W = s.sq.find(o => o.t === 'warp'), N = s.sq[s.links[W.i].find(j => j !== W.warp)];
+  s.players[0].pos = N.i; s.players[0].prev = -1; s.cur = 0;
+  s.pend = { id: 940, type: 'dir', actor: 0, opts: [W.i], left: 2 }; s.mv = { left: 2, total: 2 };
+  E.dispatch(s, 0, { t: 'dir', to: W.i });
+  ok(s.players[0].pos === W.warp || (s.pend && s.pend.type === 'dir'), `ワープを通り抜ける (pos ${s.players[0].pos} / 相方 ${W.warp})`);
 }
 
 // --- 2. 自動対戦 ---

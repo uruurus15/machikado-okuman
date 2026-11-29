@@ -111,8 +111,8 @@ const M1 = [
 
 const M2 = [
   'aaaAa1bbbbb',
-  'h....?....c',
-  'h....$....C',
+  'h....$....c',
+  'h....i....C',
   'H..ii#jj..c',
   '4kki...jll2',
   'g..Ii?jj..d',
@@ -134,6 +134,8 @@ const M3 = [
   'F.......e',
   'ggGg3dddd',
 ];
+
+import { EXTRA_MAPS } from './maps_extra.js';
 
 export const MAPS = [
   {
@@ -180,7 +182,7 @@ export const MAPS = [
       h: { name: '灯台の丘', color: '#2a9d8f', shops: [['ガラスの灯台', 230], ['夜景テラス', 270]] },
       k: { name: '西の桟橋', color: '#f4845f', shops: [['たこ焼き桟橋', 250], ['釣り具屋', 230]] },
       l: { name: 'ヨットハーバー', color: '#277da1', shops: [['ヨットクラブ', 270], ['マリーナ食堂', 250]] },
-      i: { name: '中央マーケット', color: '#e9c46a', shops: [['青果ホール', 300], ['中央食堂', 340], ['スパイス商会', 360], ['輸入雑貨', 320]] },
+      i: { name: '中央マーケット', color: '#e9c46a', shops: [['市場の入口', 310], ['青果ホール', 300], ['中央食堂', 340], ['スパイス商会', 360], ['輸入雑貨', 320]] },
       j: { name: '豪華客船ターミナル', color: '#ef476f', shops: [['免税店', 360], ['クルーズ予約所', 400], ['船上シアター', 420], ['キャプテンズ', 380], ['ゲームセンター港', 340]] },
     },
   },
@@ -209,8 +211,11 @@ export const MAPS = [
     },
   },
 ];
+// 追加マップ（形のバリエーション。tools/mapgen.mjs で生成）
+MAPS.push(...EXTRA_MAPS);
+
 
 export const SPECIAL_NAMES = {
   bank: '銀行', check: 'チェックポイント', event: 'イベント', cardshop: 'カードショップ',
-  stockshop: '株屋', lucky: 'ラッキー',
+  stockshop: '株屋', lucky: 'ラッキー', warp: 'ワープ',
 };

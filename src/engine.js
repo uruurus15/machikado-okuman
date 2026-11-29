@@ -13,7 +13,7 @@ function rnd(s) {
 const ri = (s, n) => Math.floor(rnd(s) * n);
 
 // ---------------- マップ構築 ----------------
-const CH = { '#': 'bank', '?': 'event', '$': 'cardshop', '%': 'stockshop', '!': 'lucky' };
+const CH = { '#': 'bank', '?': 'event', '$': 'cardshop', '%': 'stockshop', '!': 'lucky', '@': 'warp' };
 const MARK_BY_DIGIT = { '1': 'sun', '2': 'moon', '3': 'star', '4': 'flower' };
 
 export function buildMap(mapId, allLots = false) {
@@ -37,8 +37,26 @@ export function buildMap(mapId, allLots = false) {
       sq.push(o);
     });
   });
-  const adj = sq.map(o => [[1, 0], [-1, 0], [0, 1], [0, -1]]
+  // となりのマス（無向）。ワープは離れた2マスを1歩でつなぐ
+  const links = sq.map(o => [[1, 0], [-1, 0], [0, 1], [0, -1]]
     .map(([dx, dy]) => at[(o.x + dx) + ',' + (o.y + dy)]).filter(v => v !== undefined));
+  for (const [ax, ay, bx, by] of M.warps || []) {
+    const a = at[ax + ',' + ay], b = at[bx + ',' + by];
+    if (a === undefined || b === undefined) throw new Error('bad warp ' + mapId);
+    links[a].push(b); links[b].push(a); sq[a].warp = b; sq[b].warp = a;
+  }
+  // 一方通行: 矢印のマスからは矢印の向きにしか出られず、矢印に逆らって入ることもできない
+  const ARW = { '>': [1, 0], '<': [-1, 0], 'v': [0, 1], '^': [0, -1] };
+  const arw = i => { const r = M.flow && M.flow[sq[i].y]; const c = r && r[sq[i].x]; return ARW[c] || null; };
+  sq.forEach((o, i) => { const a = arw(i); if (a) o.flow = a; });
+  const adj = links.map((ns, i) => ns.filter(j => {
+    const dx = Math.sign(sq[j].x - sq[i].x), dy = Math.sign(sq[j].y - sq[i].y);
+    if (sq[i].warp === j) return true;
+    const ai = sq[i].flow, aj = sq[j].flow;
+    if (ai && (ai[0] !== dx || ai[1] !== dy)) return false;
+    if (aj && aj[0] === -dx && aj[1] === -dy) return false;
+    return true;
+  }));
   const areas = {};
   for (const [a, tiles] of Object.entries(areaTiles)) {
     const def = M.areas[a];
@@ -53,28 +71,28 @@ export function buildMap(mapId, allLots = false) {
       } else if (o.t === 'shop') {
         const [nm, v] = names[k++];
         o.name = nm; o.base = v; o.value = v;
-      } else { o.name = '空き地'; o.base = 0; o.value = 0; o.b = null; }
+      } else { o.name = '空き地'; o.base = 0; o.value = 0; o.b = null; if (M.convCost) o.cc = M.convCost; }
     }
     if (k !== names.length) throw new Error(`area ${a}: ${names.length} names for ${k} shops`);
     if (allLots) { // 元からの空き地はエリアの平均価格
       const avg = Math.round(names.reduce((t, n) => t + n[1], 0) / names.length);
       for (const i of tiles) if (sq[i].t === 'lot' && !sq[i].land) sq[i].land = avg;
     }
-    areas[a] = { name: def.name, color: def.color, tiles, rate: 1 };
+    areas[a] = { name: def.name, color: def.color, icon: def.icon || null, tiles, rate: 1 };
   }
-  return { M, sq, adj, areas };
+  return { M, sq, adj, links, areas };
 }
 
 // ---------------- 新規ゲーム ----------------
 const COLORS = ['#ff5a5f', '#3a86ff', '#2ec27e', '#ffb703'];
 
 export function newGame({ mapId = 'hidamari', players, seed = Date.now() >>> 0, target, allLots = false }) {
-  const { M, sq, adj, areas } = buildMap(mapId, allLots);
+  const { M, sq, adj, links, areas } = buildMap(mapId, allLots);
   const bank = sq.findIndex(o => o.t === 'bank');
   const s = {
-    v: 1, mapId, seed, rs: seed >>> 0, allLots,
+    v: 1, mapId, seed, rs: seed >>> 0, allLots, rentK: M.rentK || 1,
     target: target || M.target,
-    sq, adj, areas, bank,
+    sq, adj, links, areas, bank,
     players: players.map((p, i) => ({
       i, name: p.name || `プレイヤー${i + 1}`, color: p.color || COLORS[i], avatar: p.avatar ?? i,
       bot: !!p.bot, cash: M.startCash, pos: bank, prev: -1, level: 1,
@@ -121,7 +139,7 @@ export function cardPrice(s, id) {
 }
 
 // ---------------- 建物の価格（全部空き地モードはコンビニの値段が場所で変わる） ----------------
-export function convCost(o) { return o.land ? Math.round(o.land * RULES.allLotsConv / 10) * 10 : BUILDINGS.conv.cost; }
+export function convCost(o) { return o.land ? Math.round(o.land * RULES.allLotsConv / 10) * 10 : (o.cc || BUILDINGS.conv.cost); }
 export function buildCost(o, b) { return b === 'conv' ? convCost(o) : BUILDINGS[b].cost; }
 export function rebuildCost(s, i, b) { const o = s.sq[i]; return Math.max(0, buildCost(o, b) - o.value); }
 
@@ -188,7 +206,7 @@ export function rentOf(s, i, payer = -1) {
   let r = 0;
   if (isShopLike(o)) {
     const n = areaSize(s, o.area), c = ownedInArea(s, o.area, o.owner);
-    r = o.value * rentRate(o.value) * RENT_MULT[n][c - 1];
+    r = o.value * rentRate(o.value) * RENT_MULT[n][c - 1] * (s.rentK || 1);
   } else if (o.t === 'lot') {
     const P = payer >= 0 ? s.players[payer] : null;
     switch (o.b) {

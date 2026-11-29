@@ -1,3 +1,5 @@
+import sys
+from pathlib import Path
 # イラスト一括生成（Qwen-Image ローカル）。既にあるものはスキップ。
 # 使い方: C:\Users\hamuh\ComfyUI\.venv\Scripts\python.exe tools/gen_art.py [name ...]
 import json, os, subprocess, sys, pathlib, shutil
@@ -131,6 +133,17 @@ ICONS = {
 }
 for n, d in ICONS.items():
     add(n, ICON + 'The icon shows ' + d + '. ' + STYLE)
+
+# 追加マップ（tools/kinds.py）
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from kinds import KINDS, BGS, SPECIALS
+for n, d in SPECIALS.items():
+    add(n, ICON + 'The icon shows ' + d + '. ' + STYLE)
+for n, d in KINDS.items():
+    add('k_' + n, ICON + 'The icon shows ' + d + '. ' + STYLE)
+for n, d in BGS.items():
+    add('bg_' + n, 'Top-down aerial view map background of ' + d + ', very soft and low-contrast so that game tiles can be placed on top, '
+        'the center area calm and open. ' + STYLE, '1:1')
 
 EVG = [
     ('ev0', 'a cozy neighborhood street scene with a lost wallet being returned, a bicycle and a community bulletin board'),

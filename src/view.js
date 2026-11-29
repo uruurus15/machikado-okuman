@@ -17,7 +17,7 @@ export const IMG = {
   b: b => `assets/img/b_${b}.webp`,
   sp: t => `assets/img/s_${t}.webp`,
   mark: m => `assets/img/m_${m}.webp`,
-  area: (map, a) => `assets/img/a_${map}_${a}.webp`,
+  area: (map, a, icon) => icon ? (icon.startsWith('k_') ? `assets/img/${icon}.webp` : `assets/img/a_${icon}.webp`) : `assets/img/a_${map}_${a}.webp`,
   card: id => `assets/img/c_${id}.webp`,
   evg: g => `assets/img/ev${g}.webp`,
 };
@@ -28,8 +28,9 @@ export const shortYen = n => {
   return n.toLocaleString('ja-JP') + '万';
 };
 
-const SPECIAL_LABEL = { bank: '銀行', event: 'イベント', cardshop: 'カード', stockshop: '株屋', lucky: 'ラッキー' };
-const SPECIAL_COLOR = { bank: '#ffd166', event: '#c9b6ff', cardshop: '#9be7c4', stockshop: '#a7d8ff', lucky: '#b8f28a' };
+const SPECIAL_LABEL = { bank: '銀行', event: 'イベント', cardshop: 'カード', stockshop: '株屋', lucky: 'ラッキー', warp: 'ワープ' };
+const SPECIAL_COLOR = { bank: '#ffd166', event: '#c9b6ff', cardshop: '#9be7c4', stockshop: '#a7d8ff', lucky: '#b8f28a', warp: '#7fd6f5' };
+const WARP_COLORS = ['#7b5cff', '#ff5ca8', '#18b5a4', '#ff9f1c'];
 
 export class BoardView {
   constructor(svg, wrap) {
@@ -53,12 +54,29 @@ export class BoardView {
       <clipPath id="tileclip"><rect width="${TW}" height="${TW}" rx="16"/></clipPath>`;
     // 道（マス同士をつなぐ）
     const roads = el('g', { class: 'roads' }, svg);
-    s.sq.forEach((o, i) => s.adj[i].forEach(j => {
-      if (j < i) return;
+    const links = s.links || s.adj;
+    const arrows = [];
+    s.sq.forEach((o, i) => links[i].forEach(j => {
+      if (j < i || o.warp === j) return;
       const a = s.sq[j];
       el('line', { x1: o.x * TS + TW / 2, y1: o.y * TS + TW / 2, x2: a.x * TS + TW / 2, y2: a.y * TS + TW / 2, class: 'road' }, roads);
+      // 一方通行: 片方向にしか進めない道に矢印
+      const ij = s.adj[i].includes(j), ji = s.adj[j].includes(i);
+      if (ij !== ji) { const [f, t] = ij ? [o, a] : [a, o]; arrows.push([f, t]); }
     }));
+
+    // ワープの組を同じ色の輪で示す
+    this.warpColor = {};
+    let wk = 0;
+    s.sq.forEach((o, i) => { if (o.warp != null && o.warp > i) { const c = WARP_COLORS[wk++ % WARP_COLORS.length]; this.warpColor[i] = c; this.warpColor[o.warp] = c; } });
     this.gTiles = el('g', { class: 'tiles' }, svg);
+    // 一方通行の矢印はマスの上に重ねる（マスのすき間は狭いので）
+    const gArw = el('g', { class: 'oneways' }, svg);
+    for (const [f, t] of arrows) {
+      const cx = (f.x + t.x) / 2 * TS + TW / 2, cy = (f.y + t.y) / 2 * TS + TW / 2;
+      const ang = Math.atan2(t.y - f.y, t.x - f.x) * 180 / Math.PI;
+      el('path', { d: 'M -10 -13 L 12 0 L -10 13 Z', class: 'oneway', transform: `translate(${cx},${cy}) rotate(${ang})` }, gArw);
+    }
     this.gHi = el('g', { class: 'hilites' }, svg);
     this.gPawns = el('g', { class: 'pawns' }, svg);
     this.tiles = s.sq.map((o, i) => this.makeTile(s, i));
@@ -93,7 +111,7 @@ export class BoardView {
       const owner = o.owner >= 0 ? s.players[o.owner] : null;
       el('rect', { width: TW, height: TW, rx: 16, fill: owner ? mix(owner.color, '#ffffff', 0.78) : '#fffaf2', filter: 'url(#sh)', class: 'tile-bg' }, g);
       el('rect', { width: TW, height: 22, rx: 0, fill: A.color, 'clip-path': 'url(#tileclip)' }, g);
-      const icon = o.t === 'lot' ? (o.b ? IMG.b(o.b) : IMG.sp('lot')) : IMG.area(s.mapId, o.area);
+      const icon = o.t === 'lot' ? (o.b ? IMG.b(o.b) : IMG.sp('lot')) : IMG.area(s.mapId, o.area, s.areas[o.area].icon);
       el('image', { href: icon, x: 20, y: 21, width: 64, height: 54, preserveAspectRatio: 'xMidYMid meet' }, g);
       const nm = el('text', { x: TW / 2, y: 17, class: 'tile-name' }, g);
       nm.textContent = o.name;
@@ -128,6 +146,7 @@ export class BoardView {
       const col = o.t === 'check' ? MARKS.find(m => m.id === o.mark).color : SPECIAL_COLOR[o.t];
       el('rect', { width: TW, height: TW, rx: 16, fill: mix(col, '#ffffff', 0.35), filter: 'url(#sh)', class: 'tile-bg' }, g);
       el('rect', { x: 5, y: 5, width: TW - 10, height: TW - 10, rx: 12, fill: 'none', stroke: '#fff', 'stroke-width': 3, opacity: .8 }, g);
+      if (o.t === 'warp') el('rect', { x: 3, y: 3, width: TW - 6, height: TW - 6, rx: 14, fill: 'none', stroke: this.warpColor?.[i] || '#7b5cff', 'stroke-width': 7 }, g);
       const icon = o.t === 'check' ? IMG.mark(o.mark) : IMG.sp(o.t);
       el('image', { href: icon, x: 12, y: 4, width: 80, height: 72, preserveAspectRatio: 'xMidYMid meet' }, g);
       const t = el('text', { x: TW / 2, y: 97, class: 'tile-label' }, g);

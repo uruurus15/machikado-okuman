@@ -180,8 +180,11 @@ function renderLobby() {
       ${isHost && i > 0 ? `<button class="chip" data-rm="${i}">${st.kind === 'cpu' ? 'はずす' : 'キック'}</button>` : ''}</div>`;
   }).join('');
   $('#maps').innerHTML = MAPS.map(M => `<button class="mapcard ${L.mapId === M.id ? 'on' : ''}" data-m="${M.id}" ${isHost ? '' : 'disabled'}>
-    <div class="mc-prev">${miniMap(M, L.mode === 'lots')}</div><div class="mc-n">${M.name}</div><div class="mc-s">${M.sub}</div>
-    <div class="mc-t">目標 ${yen(M.target)} ・ 初期資金 ${yen(M.startCash)}</div></button>`).join('');
+    <div class="mc-prev">${miniMap(M, L.mode === 'lots')}</div><div class="mc-n">${M.name}</div>
+    <div class="mc-tags">${(M.tags || ['定番']).map(t => `<i>${t}</i>`).join('')}</div></button>`).join('');
+  const SM = MAPS.find(m => m.id === L.mapId);
+  $('#map-detail').innerHTML = `<b>${SM.name}</b>：${SM.sub}<br><small>${SM.grid.join('').replace(/[.]/g, '').length}マス ・ 目標 ${yen(SM.target)} ・ 初期資金 ${yen(SM.startCash)}</small>`;
+  $('.mapcard.on')?.scrollIntoView({ block: 'nearest' });
   $$('#speed-seg button').forEach(b => b.classList.toggle('on', b.dataset.v === app.speed));
   const M0 = MAPS.find(m => m.id === L.mapId), len = L.len || 1;
   $$('#len-seg button').forEach(b => { b.classList.toggle('on', +b.dataset.v === len); b.disabled = !isHost; });
@@ -210,7 +213,7 @@ function miniMap(M, lots = false) {
     if (c === '.') return;
     let col = '#fff';
     if (/[a-z]/.test(c)) col = lots ? mix(M.areas[c].color, '#ffffff', .5) : M.areas[c].color; else if (/[A-Z]/.test(c)) col = mix(M.areas[c.toLowerCase()].color, '#ffffff', .5);
-    else if (c === '#') col = '#ffd166'; else if ('1234'.includes(c)) col = MARKS[+c - 1].color; else if (c === '?') col = '#c9b6ff';
+    else if (c === '#') col = '#ffd166'; else if ('1234'.includes(c)) col = MARKS[+c - 1].color; else if (c === '?') col = '#c9b6ff'; else if (c === '@') col = '#7b5cff';
     r += `<rect x="${x * 10}" y="${y * 10}" width="9" height="9" rx="2" fill="${col}"/>`;
   }));
   return `<svg viewBox="-2 -2 ${W * 10 + 3} ${H * 10 + 3}">${r}</svg>`;
@@ -558,7 +561,7 @@ async function animate(fx, ns) {
   for (const f of fx) {
     switch (f.t) {
       case 'dice': app.stepsLeft = f.dice.reduce((a, b) => a + b, 0) + (f.plus || 0); board.steps(f.p, app.stepsLeft); await rollDice(f.dice, f.plus); break;
-      case 'step': sfx.step(); app.stepsLeft = Math.max(0, (app.stepsLeft || 1) - 1); board.steps(f.p, app.stepsLeft); await board.moveTo(f.p, f.to); break;
+      case 'step': { sfx.step(); app.stepsLeft = Math.max(0, (app.stepsLeft || 1) - 1); board.steps(f.p, app.stepsLeft); const fr = ns.sq[board.disp[f.p]], to = ns.sq[f.to]; await board.moveTo(f.p, f.to, fr && Math.abs(fr.x - to.x) + Math.abs(fr.y - to.y) > 1); break; }
       case 'warp': await board.moveTo(f.p, f.to, true); break;
       case 'land': board.flash(f.i); await wait(150 / spd()); break;
       case 'cash': moneyFx(f.p, f.amt, f.why); sfx.coin(); await wait(260 / spd()); break;
@@ -952,6 +955,7 @@ function tileText(s, i) {
     bank: 'スタンプ4つで来るとサラリー。株の売買ができる。目標金額で着けば勝ち！',
     check: '通るとスタンプ。止まるとイベントも。',
     event: '止まるとイベント（3枚から1枚）。',
+    warp: '同じ色の輪のワープへ1歩で移動。',
     cardshop: '止まるとカードを買える（品ぞろえは5ラウンドごとに入れ替え）。',
     stockshop: '止まると株の売買ができる。',
     lucky: '止まるとサラリーの10〜25%のボーナス。',
