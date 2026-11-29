@@ -125,7 +125,7 @@ function netSettings() {
 // ---------------- ロビー ----------------
 function defaultLobby() {
   return {
-    mapId: LS.get('map', 'hidamari'), speed: app.speed, len: LS.get('len', 1),
+    mapId: LS.get('map', 'hidamari'), speed: app.speed, len: LS.get('len', 1), cpu: LS.get('cpu', 'normal'),
     seats: [
       { kind: 'human', name: myName(), avatar: prof.avatar, token: app.token, online: true },
       ...[1, 2, 3].map(i => cpuSeat(i)),
@@ -177,6 +177,7 @@ function renderLobby() {
   $$('#speed-seg button').forEach(b => b.classList.toggle('on', b.dataset.v === app.speed));
   const M0 = MAPS.find(m => m.id === L.mapId), len = L.len || 1;
   $$('#len-seg button').forEach(b => { b.classList.toggle('on', +b.dataset.v === len); b.disabled = !isHost; });
+  $$('#cpu-seg button').forEach(b => { b.classList.toggle('on', b.dataset.v === (L.cpu || 'normal')); b.disabled = !isHost; });
   $('#len-note').textContent = `目標 ${yen(Math.round(M0.target * len / 100) * 100)}`;
   $$('[data-cpu]').forEach(b => b.onclick = () => { L.seats[+b.dataset.cpu] = cpuSeat(+b.dataset.cpu); lobbyChanged(); });
   $$('[data-rm]').forEach(b => b.onclick = () => {
@@ -215,6 +216,7 @@ $('#btn-copy').onclick = () => {
 };
 $('#btn-start').onclick = () => startGame();
 $$('#len-seg button').forEach(b => b.onclick = () => { app.lobby.len = +b.dataset.v; LS.set('len', app.lobby.len); lobbyChanged(); });
+$$('#cpu-seg button').forEach(b => b.onclick = () => { app.lobby.cpu = b.dataset.v; LS.set('cpu', app.lobby.cpu); lobbyChanged(); });
 
 function leaveToTitle() {
   clearLater(app.botTimer); clearLater(app.aucTimer);
@@ -234,7 +236,8 @@ function startGame() {
   const s = E.newGame({ mapId: L.mapId, players, seed: (Math.random() * 2 ** 32) >>> 0, target: Math.round(M0.target * (L.len || 1) / 100) * 100 });
   s.seatTokens = seats.map(st => st.kind === 'human' ? st.token : null);
   // CPUの性格: 半分くらいは「株を買ってから増資」型
-  s.players.forEach(p => { if (p.bot) p.style = Math.random() < 0.5 ? 'insider' : 'normal'; });
+  const lv = L.cpu || 'normal';
+  s.players.forEach(p => { if (p.bot) { p.cpu = lv; p.style = lv === 'hard' ? 'normal' : lv === 'easy' ? 'normal' : (Math.random() < 0.3 ? 'insider' : 'normal'); } });
   app.s = s;
   app.me = s.seatTokens.indexOf(app.token);
   beginGameView(s);
@@ -252,6 +255,7 @@ function beginGameView(s) {
   $('#board-bg').style.backgroundImage = `url(assets/img/bg_${s.mapId}.webp)`;
   renderAll(app.view);
   bgmStart();
+  $('#btn-emote').parentElement.hidden = app.mode === 'solo' || app.me < 0;
 }
 
 // 状態を公開（ホスト/ソロ）：描画キューに積み、ゲストに送り、保存し、CPUを動かす
@@ -494,6 +498,7 @@ async function pump() {
       else if (hidden && app.mode === 'host' && app.queue.length <= 3) await new Promise(r => later(r, fxDuration(next.fx || []) / spd()));
       app.view = next;
       board.update(next);
+      next.players.forEach((p, i) => board.steps(i, next.pend?.type === 'dir' && next.pend.actor === i ? next.pend.left : 0));
       board.disp = next.players.map(p => p.pos);
       board.placeAll(false);
       app.dispCash = next.players.map(p => p.cash);
@@ -520,8 +525,8 @@ async function animate(fx, ns) {
   let curChanged = prev && (prev.cur !== ns.cur || prev.turn !== ns.turn);
   for (const f of fx) {
     switch (f.t) {
-      case 'dice': await rollDice(f.dice); break;
-      case 'step': sfx.step(); await board.moveTo(f.p, f.to); break;
+      case 'dice': app.stepsLeft = f.dice.reduce((a, b) => a + b, 0); board.steps(f.p, app.stepsLeft); await rollDice(f.dice); break;
+      case 'step': sfx.step(); app.stepsLeft = Math.max(0, (app.stepsLeft || 1) - 1); board.steps(f.p, app.stepsLeft); await board.moveTo(f.p, f.to); break;
       case 'warp': await board.moveTo(f.p, f.to, true); break;
       case 'land': board.flash(f.i); await wait(150 / spd()); break;
       case 'cash': moneyFx(f.p, f.amt, f.why); sfx.coin(); await wait(260 / spd()); break;
@@ -973,6 +978,14 @@ function showRules() {
 
 // ---------------- メニュー ----------------
 $('#btn-help').onclick = showRules;
+$('#btn-emote').onclick = e => {
+  e.stopPropagation();
+  const pop = $('#emote-pop');
+  pop.innerHTML = EMOTES.map((t, k) => `<button class="chip" data-em="${k}">${t}</button>`).join('');
+  pop.hidden = !pop.hidden;
+  pop.querySelectorAll('[data-em]').forEach(b => b.onclick = () => { sendEmote(+b.dataset.em); pop.hidden = true; });
+};
+document.addEventListener('click', e => { if (!e.target.closest('.emote-wrap')) $('#emote-pop').hidden = true; });
 $('#btn-sound').onclick = () => { const on = audio.toggle(); $('#btn-sound').classList.toggle('off', !on); toast(on ? '音 ON' : '音 OFF'); };
 $('#btn-menu').onclick = () => {
   const m = modal(`<div class="cf"><h3>メニュー</h3>

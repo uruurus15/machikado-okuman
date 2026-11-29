@@ -79,9 +79,16 @@ export function chooseDir(s, pid, P) {
   return best;
 }
 
+// 盤上で払う可能性がある最大の買い物料（つよいCPUはこれを現金で残す）
+function maxRentRisk(s, pid) {
+  let m = 0; for (const o of s.sq) if (o.owner >= 0 && o.owner !== pid) m = Math.max(m, E.rentOf(s, o.i, pid));
+  return m;
+}
 export function botAction(s, pid) {
   const P = s.pend, p = s.players[pid];
   const cash = p.cash, sp = E.spendPower(s, pid);
+  const hard = p.cpu === 'hard';
+  const reserve = hard ? Math.round(maxRentRisk(s, pid) * 0.8) : 0;
   const insiderStyle = p.style === 'insider';
   switch (P.type) {
     case 'pre': {
@@ -106,8 +113,11 @@ export function botAction(s, pid) {
       }
       return { t: 'roll' };
     }
-    case 'dir': return { t: 'dir', to: chooseDir(s, pid, P) };
-    case 'buy': return { t: (insiderStyle ? sp : cash) >= P.cost ? 'yes' : 'no' };
+    case 'dir':
+      // よわい: ときどき適当に道を選ぶ
+      if (p.cpu === 'easy' && rng(s) < 0.5) return { t: 'dir', to: P.opts[Math.floor(rng(s) * P.opts.length)] };
+      return { t: 'dir', to: chooseDir(s, pid, P) };
+    case 'buy': return { t: (insiderStyle ? sp : cash) >= P.cost + (p.cpu === 'easy' ? 300 : 0) + Math.round(reserve / 2) ? 'yes' : 'no' };
     case 'build': {
       const o = s.sq[P.i];
       const own = E.ownedInArea(s, o.area, pid);
@@ -122,10 +132,11 @@ export function botAction(s, pid) {
       for (const i of P.opts) { const o = s.sq[i]; const v = E.ownedInArea(s, o.area, pid) * 1000 + E.investRoom(s, i); if (v > bv) { bv = v; best = i; } }
       const bo = s.sq[best];
       const insider = p.shares[bo.area] >= 10 || E.ownedInArea(s, bo.area, pid) >= 2;
-      const amt = insiderStyle ? Math.min(RULES.investMaxOnce, E.investRoom(s, best), sp) : Math.min(RULES.investMaxOnce, E.investRoom(s, best), cash - (insider ? 50 : 150));
+      const amt = insiderStyle ? Math.min(RULES.investMaxOnce, E.investRoom(s, best), sp) : Math.min(RULES.investMaxOnce, E.investRoom(s, best), cash - (insider || hard ? 50 : 150) - reserve);
       return amt > 0 ? { t: 'invest', i: best, amt } : { t: 'no' };
     }
     case 'fivex': {
+      if (p.cpu === 'easy') return { t: 'no' };
       const o = s.sq[P.i];
       const own = E.ownedInArea(s, o.area, pid), n = E.areaSize(s, o.area);
       // 独占が完成するなら株を売ってでも買う。過半数になるなら余裕があれば買う
@@ -162,7 +173,7 @@ export function botAction(s, pid) {
         const pr = E.stockPrice(s, a);
         const own = E.ownedInArea(s, a, pid);
         // 2軒以上持つエリアは「株を買ってから増資」狙いで積極的に、それ以外は余裕があるときだけ
-        const keep = own >= 2 ? 300 : 900;
+        const keep = (hard ? (own >= 2 ? 100 : 600) : (own >= 2 ? 300 : 900)) + reserve;
         const n = Math.min(RULES.stockMaxBuy, Math.floor((cash - keep) / (pr * 1.08)));
         if (n > 0 && own > 0) return { t: 'buy', a, n };
       }
@@ -175,7 +186,16 @@ export function botAction(s, pid) {
       }
       return { t: 'no' };
     }
-    case 'event': return { t: 'event', k: Math.floor(rng(s) * 3) };
+    case 'event': {
+      if (hard) {
+        // 負けているときは振れ幅の大きい9X、勝っているときは小さい番台を選ぶ
+        const L = leader(s, pid), behind = L >= 0 && E.total(s, L) > E.total(s, pid);
+        let k = 0;
+        P.opts.forEach((no, j) => { const g = Math.floor(no / 10), b = Math.floor(P.opts[k] / 10); if (behind ? g > b : g < b) k = j; });
+        return { t: 'event', k };
+      }
+      return { t: 'event', k: Math.floor(rng(s) * 3) };
+    }
     case 'liquidate': return { t: 'auto' };
     case 'forceSell': {
       let best = P.opts[0];

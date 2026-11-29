@@ -68,6 +68,9 @@ export class BoardView {
       const im = el('image', { href: IMG.av(p.avatar), x: -34, y: -50, width: 68, height: 76, preserveAspectRatio: 'xMidYMax meet' }, g);
       im.addEventListener('error', () => { im.remove(); el('circle', { cx: 0, cy: 0, r: 24, fill: p.color, stroke: '#fff', 'stroke-width': 5 }, g); });
       el('text', { x: 0, y: -52, class: 'pawn-name', fill: p.color }, g).textContent = p.name;
+      const st = el('g', { class: 'steps', transform: 'translate(30,-40)' }, g);
+      el('circle', { r: 17, fill: '#ff7a45', stroke: '#fff', 'stroke-width': 4 }, st);
+      el('text', { y: 7, class: 'steps-n' }, st);
       return g;
     });
     this.disp = s.players.map(p => p.pos);
@@ -155,6 +158,11 @@ export class BoardView {
     });
     // 手番のコマを最前面に
     if (this.s) this.gPawns.appendChild(this.pawns[this.s.cur]);
+  }
+  steps(pid, n) {
+    const g = this.pawns[pid]?.querySelector('.steps'); if (!g) return;
+    g.classList.toggle('on', n > 0);
+    if (n > 0) g.querySelector('text').textContent = n;
   }
   setCur(cur) {
     this.pawns.forEach((g, i) => g.classList.toggle('cur', i === cur));

@@ -396,3 +396,11 @@ details.rebuild summary { cursor: pointer; color: var(--ink2); }
 .tut p { line-height: 1.7; }
 .tut-dots i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--line); margin: 0 3px; }
 .tut-dots i.on { background: var(--pri); }
+
+.steps { opacity: 0; transition: opacity .15s; }
+.steps.on { opacity: 1; }
+.steps-n { font-size: 20px; font-weight: 800; fill: #fff; text-anchor: middle; }
+
+.emote-wrap { position: relative; }
+.emote-pop { position: absolute; right: 0; top: 46px; z-index: 40; background: #fff; border-radius: 14px; padding: 8px; box-shadow: var(--sh); width: 230px; display: flex; flex-wrap: wrap; gap: 2px; }
+.emote-pop[hidden] { display: none; }
