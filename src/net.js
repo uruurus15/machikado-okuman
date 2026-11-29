@@ -4,24 +4,39 @@ const LS_NET = 'okuman.net';
 
 export function netConfig() {
   const c = { ...(window.OKUMAN_CONFIG || {}) };
-  try { const o = JSON.parse(localStorage.getItem(LS_NET) || '{}'); if (o.meteredApp) Object.assign(c, o); } catch {}
+  try { const o = JSON.parse(localStorage.getItem(LS_NET) || '{}'); if (o.meteredApp || o.turnUser) Object.assign(c, o); } catch {}
   return c;
 }
 export function saveNetConfig(o) { try { localStorage.setItem(LS_NET, JSON.stringify(o)); } catch {} }
 
-async function iceServers() {
-  const c = netConfig();
-  const stun = [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun.relay.metered.ca:80' }];
-  if (!c.meteredApp || !c.meteredKey) return stun;
-  try {
-    const r = await fetch(`https://${c.meteredApp}.metered.live/api/v1/turn/credentials?apiKey=${encodeURIComponent(c.meteredKey)}`);
-    if (!r.ok) throw new Error(r.status);
-    const list = await r.json();
-    return [...list, ...stun];
-  } catch (e) {
-    console.warn('TURN取得失敗', e);
-    return stun;
+const STUN = [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun.relay.metered.ca:80' }];
+// Metered の TURN サーバー一覧を得る。
+//  1) アプリ名＋APIキー → REST で一時的な資格情報を取得
+//  2) config.js の turnUser / turnPass（Metered ダッシュボードの固定資格情報）→ global.relay.metered.ca を使う
+async function turnList(c = netConfig()) {
+  if (c.meteredApp && c.meteredKey) {
+    try {
+      const r = await fetch(`https://${c.meteredApp}.metered.live/api/v1/turn/credentials?apiKey=${encodeURIComponent(c.meteredKey)}`);
+      if (!r.ok) return { err: 'HTTP ' + r.status };
+      const list = await r.json();
+      if (!Array.isArray(list) || !list.length) return { err: '空の応答' };
+      return { list, via: 'api' };
+    } catch { return { err: 'アプリ名が違うか、通信できません' }; }
   }
+  if (c.turnUser && c.turnPass) {
+    const host = c.turnHost || 'global.relay.metered.ca';
+    const u = { username: c.turnUser, credential: c.turnPass };
+    return { list: [
+      { urls: `turn:${host}:80`, ...u }, { urls: `turn:${host}:80?transport=tcp`, ...u },
+      { urls: `turn:${host}:443`, ...u }, { urls: `turns:${host}:443?transport=tcp`, ...u },
+    ], via: 'static' };
+  }
+  return { err: '未設定' };
+}
+async function iceServers() {
+  const t = await turnList();
+  if (!t.list) { if (t.err !== '未設定') console.warn('TURN取得失敗', t.err); return STUN; }
+  return [...t.list, ...STUN];
 }
 // デバッグ: localStorage 'okuman.relay' = '1' で TURN 経由だけに限定（TURNの動作確認用）
 function peerConfig(ice) {
@@ -29,28 +44,16 @@ function peerConfig(ice) {
   try { if (localStorage.getItem('okuman.relay') === '1') c.iceTransportPolicy = 'relay'; } catch {}
   return c;
 }
-// TURN 資格情報が取れるか実際に確かめる
-export async function testTurn(c = netConfig()) {
-  if (!c.meteredApp || !c.meteredKey) return { ok: false, err: '未設定' };
-  try {
-    const r = await fetch(`https://${c.meteredApp}.metered.live/api/v1/turn/credentials?apiKey=${encodeURIComponent(c.meteredKey)}`);
-    if (!r.ok) return { ok: false, err: 'HTTP ' + r.status };
-    const list = await r.json();
-    if (!Array.isArray(list) || !list.length) return { ok: false, err: '空の応答' };
-    return { ok: true, n: list.length };
-  } catch (e) { return { ok: false, err: 'アプリ名が違うか、通信できません' }; }
+// TURN の設定が使えるか（資格情報が得られるか）
+export async function testTurn() {
+  const t = await turnList();
+  return t.list ? { ok: true, n: t.list.length, via: t.via } : { ok: false, err: t.err };
 }
 // TURN 経由だけで通信路の候補（relay候補）が作れるかを実際に試す
 export async function probeTurn() {
-  const c = netConfig();
-  if (!c.meteredApp || !c.meteredKey) return { ok: false, err: '未設定' };
-  let list;
-  try {
-    const r = await fetch(`https://${c.meteredApp}.metered.live/api/v1/turn/credentials?apiKey=${encodeURIComponent(c.meteredKey)}`);
-    if (!r.ok) return { ok: false, err: 'HTTP ' + r.status };
-    list = await r.json();
-  } catch { return { ok: false, err: 'アプリ名が違うか、通信できません' }; }
-  const pc = new RTCPeerConnection({ iceServers: list, iceTransportPolicy: 'relay' });
+  const t = await turnList();
+  if (!t.list) return { ok: false, err: t.err };
+  const pc = new RTCPeerConnection({ iceServers: t.list, iceTransportPolicy: 'relay' });
   pc.createDataChannel('probe');
   const relays = [];
   pc.onicecandidate = e => { if (e.candidate && / typ relay/.test(e.candidate.candidate)) relays.push(e.candidate.candidate); };
@@ -59,7 +62,7 @@ export async function probeTurn() {
   pc.close();
   return relays.length ? { ok: true, n: relays.length } : { ok: false, err: 'TURNサーバーに接続できません（キー・ネットワークを確認）' };
 }
-export function hasTurn() { const c = netConfig(); return !!(c.meteredApp && c.meteredKey); }
+export function hasTurn() { const c = netConfig(); return !!((c.meteredApp && c.meteredKey) || (c.turnUser && c.turnPass)); }
 
 export function makeCode() {
   const A = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';

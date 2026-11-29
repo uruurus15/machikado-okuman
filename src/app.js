@@ -91,6 +91,10 @@ function initTitle() {
   if (tq && !hasTurn()) {
     try { const [a, ...k] = atob(tq).split(':'); if (a && k.length) saveNetConfig({ meteredApp: a, meteredKey: k.join(':') }); } catch {}
   }
+  const tu = new URLSearchParams(location.search).get('turnu');
+  if (tu && !hasTurn()) {
+    try { const [u, ...k] = atob(tu).split(':'); if (u && k.length) saveNetConfig({ turnUser: u, turnPass: k.join(':') }); } catch {}
+  }
   if (q) {
     $('#in-code').value = q.toUpperCase();
     // 同じタブで再読み込みした場合は自動で入り直す
@@ -102,9 +106,13 @@ const myName = () => (prof.name || 'あなた').slice(0, 8);
 function netSettings() {
   const c = netConfig();
   const m = modal(`<div class="cf"><h3>通信の設定（TURNサーバー）</h3>
-    <p class="small">家のネットワーク同士でつながらないときのために、Metered の TURN サーバーを使います。<br>アプリ名（xxx.metered.live の xxx）と API キーを入れてください。ここで入れた値はこのブラウザにだけ保存されます。</p>
+    <p class="small">家が違う友だちとつながるために、Metered の TURN サーバーを使います。どちらか一方を入れてください。ここで入れた値はこのブラウザにだけ保存され、ロビーの「URLをコピー」で作る招待URLにも含まれます。</p>
+    <p class="small"><b>A) アプリ名とAPIキー</b>（xxx.metered.live の xxx と TURN Credential の API キー）</p>
     <label class="frm">アプリ名 <input id="nc-app" value="${esc(c.meteredApp || '')}"></label>
     <label class="frm">APIキー <input id="nc-key" value="${esc(c.meteredKey || '')}"></label>
+    <p class="small"><b>B) Username と Credential</b>（ダッシュボードの ICE サーバー設定にある固定の資格情報）</p>
+    <label class="frm">Username <input id="nc-user" value="${esc(c.turnUser || '')}"></label>
+    <label class="frm">Credential <input id="nc-pass" value="${esc(c.turnPass || '')}"></label>
     <p class="small" id="nc-st">状態: ${hasTurn() ? 'TURN 設定あり（確認中…）' : 'STUN のみ'}</p>
     <div class="pbtns"><button class="btn primary" id="nc-save">保存して確認</button><button class="btn" id="nc-probe">TURN接続テスト</button><button class="btn" data-close>閉じる</button></div>
     <p class="small">「TURN接続テスト」は、TURNサーバー経由だけで通信路を作れるかを実際に試します（約6秒）。成功すれば、家が違う友だちともつながります。</p></div>`);
@@ -119,7 +127,7 @@ function netSettings() {
     st.innerHTML = r.ok ? `<b class="good">TURN 資格情報を取得できました（${r.n}件）</b>` : (hasTurn() ? `<b class="warn">TURN を取得できません: ${esc(r.err)}</b>` : '状態: STUN のみ');
   };
   if (hasTurn()) check();
-  $('#nc-save').onclick = () => { saveNetConfig({ meteredApp: $('#nc-app').value.trim(), meteredKey: $('#nc-key').value.trim() }); $('#nc-st').textContent = '確認中…'; check(); };
+  $('#nc-save').onclick = () => { saveNetConfig({ meteredApp: $('#nc-app').value.trim(), meteredKey: $('#nc-key').value.trim(), turnUser: $('#nc-user').value.trim(), turnPass: $('#nc-pass').value.trim() }); $('#nc-st').textContent = '確認中…'; check(); };
 }
 
 // ---------------- ロビー ----------------
@@ -210,7 +218,8 @@ $$('#speed-seg button').forEach(b => b.onclick = () => { app.speed = b.dataset.v
 $('#btn-copy').onclick = () => {
   // ホストが TURN を設定していれば、招待URLに含めて友だちは開くだけで使えるようにする
   const c = netConfig();
-  const turn = c.meteredApp && c.meteredKey ? '&turn=' + encodeURIComponent(btoa(c.meteredApp + ':' + c.meteredKey)) : '';
+  const turn = c.meteredApp && c.meteredKey ? '&turn=' + encodeURIComponent(btoa(c.meteredApp + ':' + c.meteredKey))
+    : c.turnUser && c.turnPass ? '&turnu=' + encodeURIComponent(btoa(c.turnUser + ':' + c.turnPass)) : '';
   const url = `${location.origin}${location.pathname}?room=${app.code}${turn}`;
   navigator.clipboard?.writeText(url).then(() => toast('招待URLをコピーしました' + (turn ? '（通信設定つき）' : '')), () => toast(url, 5000));
 };

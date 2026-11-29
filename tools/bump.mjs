@@ -17,5 +17,6 @@ h = h.replace(/<script type="importmap">[\s\S]*?<\/script>\n?/, '');
 h = h.replace('<script type="module"', `${block}\n<script type="module"`);
 h = h.replace(/<script type="module" src="(\.\/)?src\/app\.js[^"]*"><\/script>/, `<script type="module" src="./src/app.js?v=${v}"></script>`);
 h = h.replace(/href="style\.css[^"]*"/, `href="style.css?v=${v}"`);
+h = h.replace(/src="config\.js[^"]*"/, `src="config.js?v=${v}"`);
 fs.writeFileSync(htmlP, h);
 console.log('version', v, 'modules', mods.length);
