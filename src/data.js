@@ -1,6 +1,9 @@
 // まちかど億万長者 — ルール定数・マップ・建物・カード
 // お金の単位は「万円」の整数で持つ（表示時に 億/万 に整形）。
 
+// 通信の互換性チェック用（ルールやデータを変えたら上げる）
+export const VERSION = '2026.11.29b';
+
 export const RULES = {
   diceMax: 6,
   maxCards: 3,
@@ -150,7 +153,7 @@ export const MAPS = [
     sub: '港をぐるりと囲む大通りと、中央マーケットを結ぶ4本の連絡橋',
     grid: M2,
     startCash: 2000,
-    target: 9000,
+    target: 8000,
     salaryBase: 600,
     salaryLevel: 300,
     theme: { bg1: '#cdeffd', bg2: '#8fd3f4', road: '#e9f4f8', accent: '#1e88c8' },

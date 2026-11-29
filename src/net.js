@@ -23,6 +23,12 @@ async function iceServers() {
     return stun;
   }
 }
+// デバッグ: localStorage 'okuman.relay' = '1' で TURN 経由だけに限定（TURNの動作確認用）
+function peerConfig(ice) {
+  const c = { iceServers: ice };
+  try { if (localStorage.getItem('okuman.relay') === '1') c.iceTransportPolicy = 'relay'; } catch {}
+  return c;
+}
 export function hasTurn() { const c = netConfig(); return !!(c.meteredApp && c.meteredKey); }
 
 export function makeCode() {
@@ -46,7 +52,7 @@ export class Host {
   async open1() {
     const ice = await iceServers();
     return new Promise((res, rej) => {
-      this.peer = new Peer(PREFIX + this.code, { config: { iceServers: ice }, debug: 1 });
+      this.peer = new Peer(PREFIX + this.code, { config: peerConfig(ice), debug: 1 });
       this.opened = false;
       this.peer.on('open', () => { this.opened = true; res(); });
       this.peer.on('error', e => { if (!this.opened) rej(e); else this.on.error?.(e); });
@@ -69,7 +75,7 @@ export class Guest {
   async open() {
     const ice = await iceServers();
     return new Promise((res, rej) => {
-      this.peer = new Peer({ config: { iceServers: ice }, debug: 1 });
+      this.peer = new Peer({ config: peerConfig(ice), debug: 1 });
       const fail = setTimeout(() => rej(new Error('timeout')), 15000);
       this.peer.on('open', () => {
         const conn = this.peer.connect(PREFIX + this.code, { reliable: true });

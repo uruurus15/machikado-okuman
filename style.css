@@ -64,7 +64,7 @@ input { font: inherit; }
 .title-foot a { color: var(--ink2); }
 
 /* ---------- ロビー ---------- */
-#scr-lobby { background: radial-gradient(circle at 20% 10%, #fff4e2, #fbe0bd); overflow: auto; }
+#scr-lobby { background: linear-gradient(rgba(255,246,232,.9), rgba(251,226,192,.94)), url(assets/img/title.webp) center/cover; overflow: auto; }
 .lobby { max-width: 1100px; margin: 0 auto; padding: 24px; }
 .lobby-head { display: flex; align-items: center; gap: 20px; flex-wrap: wrap; }
 .lobby-head h2 { margin: 0; font-family: 'Dela Gothic One'; font-weight: 400; color: var(--pri); font-size: 30px; }
@@ -366,3 +366,4 @@ details.rebuild summary { cursor: pointer; color: var(--ink2); }
   .lobby { padding: 14px; }
   .bgrid { grid-template-columns: 1fr; }
 }
+.evs-card { width: 96px; height: 96px; object-fit: contain; filter: drop-shadow(0 4px 6px rgba(0,0,0,.3)); }

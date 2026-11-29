@@ -35,9 +35,32 @@ for (const M of MAPS) {
   ok(seen.size === sq.length, `${M.name}: 全マス連結`);
 }
 
+// --- 1b. 株の往復売買で儲からない ---
+console.log('[stock round trip]');
+{
+  const s = E.newGame({ mapId: 'hidamari', seed: 42, players: [{ name: 'A' }, { name: 'B' }] });
+  const a = Object.keys(s.areas)[0];
+  s.players[0].cash = 100000; s.players[0].shares[a] = 99;
+  s.pend = { id: 900, type: 'stock', actor: 0, sell: true, bought: false };
+  const c0 = s.players[0].cash, sh0 = s.players[0].shares[a];
+  // 売ってから買い戻し
+  ok(E.dispatch(s, 0, { t: 'sell', a, n: 99 }).ok, '売りは成功');
+  const r = E.dispatch(s, 0, { t: 'buy', a, n: 99 });
+  ok(!r.ok, '同じ訪問で売ったエリアは買い戻せない');
+  // 買ってから売り
+  const s2 = E.newGame({ mapId: 'hidamari', seed: 43, players: [{ name: 'A' }, { name: 'B' }] });
+  s2.players[0].cash = 100000;
+  s2.pend = { id: 901, type: 'stock', actor: 0, sell: true, bought: false };
+  const c1 = s2.players[0].cash;
+  ok(E.dispatch(s2, 0, { t: 'buy', a, n: 99 }).ok, '買いは成功');
+  ok(!E.dispatch(s2, 0, { t: 'sell', a, n: 99 }).ok, '同じ訪問で買ったエリアはすぐ売れない');
+  ok(s2.players[0].cash + s2.players[0].shares[a] * E.stockPrice(s2, a) >= c1 - 1, '買い直後の評価は減らない');
+}
+
 // --- 2. 自動対戦 ---
 function play(mapId, seed, nPlayers = 4, opts = {}) {
   const s = E.newGame({ mapId, seed, players: Array.from({ length: nPlayers }, (_, i) => ({ name: 'B' + i, bot: true })) });
+  if (opts.insider) s.players.forEach(p => { p.style = 'insider'; });
   const st = { fivex: 0, auctions: 0, forced: 0, events: 0, cardsUsed: 0, maxRound: 0, buyNegative: 0 };
   let steps = 0;
   while (!s.over) {
@@ -92,6 +115,12 @@ for (const M of MAPS) {
   console.log(`  目標達成で終了 ${tgt}/${N}  破産で終了 ${N - tgt}/${N}`);
   console.log(`  5倍買い/試合 ${avg(r => r.fivex).toFixed(2)}  競売 ${avg(r => r.auctions).toFixed(2)} (強制 ${avg(r => r.forced).toFixed(2)})  イベント ${avg(r => r.events).toFixed(1)}  カード使用 ${avg(r => r.cardsUsed).toFixed(1)}`);
   ok(R.every(r => r.buyNegative === 0), '購入・増資が原因の強制競売は起きない');
+}
+// 株を売って払う前提の購入・増資（現金 < 費用 ≦ 使える額）でも店の強制競売は起きない
+for (const M of MAPS) {
+  const R = []; for (let k = 0; k < 12; k++) R.push(play(M.id, 3000 + k, 4, { insider: true }));
+  ok(R.every(r => r.buyNegative === 0), `${M.name}: 株を売って払う購入でも強制競売にならない`);
+  console.log(`[${M.name}/インサイダー型のみ] ラウンド平均 ${(R.reduce((a, r) => a + r.maxRound, 0) / R.length).toFixed(1)}`);
 }
 console.log(fails ? `\n${fails} 件NG` : '\nすべてOK');
 process.exit(fails ? 1 : 0);

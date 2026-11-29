@@ -1,5 +1,5 @@
 // まちかど億万長者 — 画面遷移・進行・通信
-import { MAPS, MARKS, CARDS, BUILDINGS, RULES } from './data.js';
+import { MAPS, MARKS, CARDS, BUILDINGS, RULES, VERSION } from './data.js';
 import { EVENTS, EVENT_GROUPS } from './events.js';
 import * as E from './engine.js';
 import { botAction, pendingActors, chooseDir } from './bot.js';
@@ -104,7 +104,7 @@ function netSettings() {
 // ---------------- ロビー ----------------
 function defaultLobby() {
   return {
-    mapId: LS.get('map', 'hidamari'), speed: app.speed,
+    mapId: LS.get('map', 'hidamari'), speed: app.speed, len: LS.get('len', 1),
     seats: [
       { kind: 'human', name: myName(), avatar: prof.avatar, token: app.token, online: true },
       ...[1, 2, 3].map(i => cpuSeat(i)),
@@ -152,6 +152,9 @@ function renderLobby() {
     <div class="mc-prev">${miniMap(M)}</div><div class="mc-n">${M.name}</div><div class="mc-s">${M.sub}</div>
     <div class="mc-t">目標 ${yen(M.target)} ・ 初期資金 ${yen(M.startCash)}</div></button>`).join('');
   $$('#speed-seg button').forEach(b => b.classList.toggle('on', b.dataset.v === app.speed));
+  const M0 = MAPS.find(m => m.id === L.mapId), len = L.len || 1;
+  $$('#len-seg button').forEach(b => { b.classList.toggle('on', +b.dataset.v === len); b.disabled = !isHost; });
+  $('#len-note').textContent = `目標 ${yen(Math.round(M0.target * len / 100) * 100)}`;
   $$('[data-cpu]').forEach(b => b.onclick = () => { L.seats[+b.dataset.cpu] = cpuSeat(+b.dataset.cpu); lobbyChanged(); });
   $$('[data-rm]').forEach(b => b.onclick = () => {
     const i = +b.dataset.rm, st = L.seats[i];
@@ -185,9 +188,10 @@ $('#btn-copy').onclick = () => {
   navigator.clipboard?.writeText(url).then(() => toast('URLをコピーしました'), () => toast(url, 5000));
 };
 $('#btn-start').onclick = () => startGame();
+$$('#len-seg button').forEach(b => b.onclick = () => { app.lobby.len = +b.dataset.v; LS.set('len', app.lobby.len); lobbyChanged(); });
 
 function leaveToTitle() {
-  clearTimeout(app.botTimer); clearTimeout(app.aucTimer);
+  clearLater(app.botTimer); clearTimeout(app.aucTimer);
   app.host?.close(); app.guest?.close(); app.host = app.guest = null;
   app.s = app.view = null; app.queue = []; app.mode = null;
   history.replaceState(null, '', location.pathname);
@@ -200,8 +204,11 @@ function startGame() {
   const L = app.lobby;
   const seats = L.seats.map((st, i) => ({ ...st, seat: i })).filter(st => st.kind === 'human' || st.kind === 'cpu');
   const players = seats.map((st, k) => ({ name: st.name, avatar: st.avatar, color: COLORS[st.seat], bot: st.kind === 'cpu' }));
-  const s = E.newGame({ mapId: L.mapId, players, seed: (Math.random() * 2 ** 32) >>> 0 });
+  const M0 = MAPS.find(m => m.id === L.mapId);
+  const s = E.newGame({ mapId: L.mapId, players, seed: (Math.random() * 2 ** 32) >>> 0, target: Math.round(M0.target * (L.len || 1) / 100) * 100 });
   s.seatTokens = seats.map(st => st.kind === 'human' ? st.token : null);
+  // CPUの性格: 半分くらいは「株を買ってから増資」型
+  s.players.forEach(p => { if (p.bot) p.style = Math.random() < 0.5 ? 'insider' : 'normal'; });
   app.s = s;
   app.me = s.seatTokens.indexOf(app.token);
   beginGameView(s);
@@ -252,6 +259,18 @@ function doAct(pid, a) {
 }
 
 // ---------------- CPU・タイマー（ホスト/ソロ） ----------------
+// 裏に回ったタブはタイマーが間引かれるので、Worker 上のタイマーで待つ（ホストが裏でもCPUが止まらない）
+let tw = null; const twq = new Map(); let twId = 0;
+try {
+  tw = new Worker(URL.createObjectURL(new Blob(['onmessage=e=>setTimeout(()=>postMessage(e.data.id),e.data.ms)'], { type: 'text/javascript' })));
+  tw.onmessage = e => { const f = twq.get(e.data); twq.delete(e.data); f && f(); };
+} catch { tw = null; }
+function later(fn, ms) {
+  if (!tw) { const t = setTimeout(fn, ms); return { cancel() { clearTimeout(t); } }; }
+  const id = ++twId; twq.set(id, fn); tw.postMessage({ id, ms });
+  return { cancel() { twq.delete(id); } };
+}
+function clearLater(h) { if (h && h.cancel) h.cancel(); else clearTimeout(h); }
 function isCpu(pid) { return app.s.players[pid].bot || (app.autoplay && pid === app.me); }
 function isOffline(pid) {
   if (app.mode !== 'host') return false;
@@ -260,14 +279,14 @@ function isOffline(pid) {
   return ![...app.host.conns.values()].some(c => c._token === tok);
 }
 function scheduleBots() {
-  clearTimeout(app.botTimer);
+  clearLater(app.botTimer);
   const s = app.s;
   if (!s || s.over || app.mode === 'guest') return;
   const acts = pendingActors(s);
   const cpu = acts.find(isCpu);
   if (cpu != null) {
     const d = ({ auction: 500, dir: 300, pre: 350, event: 700 }[s.pend.type] ?? 650) / spd();
-    app.botTimer = setTimeout(() => {
+    app.botTimer = later(() => {
       if (!app.s.pend) return;
       const a = botAction(app.s, cpu);
       const r = doAct(cpu, a);
@@ -309,6 +328,7 @@ function scheduleAuctionTimer() {
 function onHostData(conn, d) {
   if (d.t === 'hello') {
     conn._token = d.token;
+    if (d.v !== VERSION) { app.host.send(conn, { t: 'version', v: VERSION }); return; }
     const L = app.lobby;
     if (app.s) {
       let pid = app.s.seatTokens.indexOf(d.token);
@@ -371,7 +391,7 @@ async function joinRoom(code) {
   try {
     app.guest = new Guest(code, { data: onGuestData, close: onGuestClose });
     await app.guest.open();
-    app.guest.send({ t: 'hello', token: app.token, name: myName(), avatar: prof.avatar });
+    app.guest.send({ t: 'hello', v: VERSION, token: app.token, name: myName(), avatar: prof.avatar });
     history.replaceState(null, '', `?room=${code}`);
     sessionStorage.setItem('okuman.room', code);
   } catch (e) {
@@ -386,7 +406,17 @@ function onGuestData(d) {
     if (!app.s) { $('#room-code').hidden = false; $('#room-code-v').textContent = d.code; $('#net-status').textContent = 'ホストに接続しました'; renderLobby(); show('scr-lobby'); }
     return;
   }
-  if (d.t === 'lobby') { app.lobby = d.lobby; if (!app.s) renderLobby(); return; }
+  if (d.t === 'lobby') {
+    app.lobby = d.lobby;
+    if (app.s?.over) { app.s = app.view = null; app.queue = []; $('#modal').hidden = true; show('scr-lobby'); }
+    if (!app.s) renderLobby();
+    return;
+  }
+  if (d.t === 'version') {
+    $('#toast').classList.remove('on');
+    modal(`<div class="cf"><h3>バージョンが違います</h3><p>ホストと遊んでいるゲームのバージョンが違います（ホスト ${esc(d.v)} / あなた ${VERSION}）。<br>ページを再読み込みしてください。直らない場合は数分待ってから再読み込みしてください。</p><div class="pbtns"><button class="btn primary" onclick="location.reload()">再読み込み</button></div></div>`, { sticky: true });
+    app.guest?.close(); app.guest = null; app.mode = null; return;
+  }
   if (d.t === 'full') { toast('満員でした'); leaveToTitle(); return; }
   if (d.t === 'kicked') { toast('ホストに外されました'); leaveToTitle(); return; }
   if (d.t === 'err') { toast(d.err); $('#panel').classList.remove('locked'); return; }
@@ -400,13 +430,14 @@ function onGuestData(d) {
   }
 }
 function onGuestClose() {
+  if (app.mode !== 'guest') return;
   toast('ホストとの接続が切れました。再接続します…', 4000);
   setTimeout(async () => {
     try {
       app.guest?.close();
       app.guest = new Guest(app.code, { data: onGuestData, close: onGuestClose });
       await app.guest.open();
-      app.guest.send({ t: 'hello', token: app.token, name: myName(), avatar: prof.avatar });
+      app.guest.send({ t: 'hello', v: VERSION, token: app.token, name: myName(), avatar: prof.avatar });
       toast('再接続しました');
     } catch { onGuestClose(); }
   }, 2000);
@@ -422,10 +453,13 @@ async function pump() {
   try {
     while (app.queue.length) {
       // 溜まりすぎたら演出を飛ばす
-      const skip = app.queue.length > 3;
+      const hidden = document.hidden;
+      const skip = app.queue.length > 3 || hidden;
       const next = app.queue.shift();
       if (next.fx?.length) $('#panel').classList.add('locked');
       if (!skip) await animate(next.fx || [], next);
+      // ホストが裏タブでも、ゲストの演出と歩調を合わせるため演出ぶんの時間は待つ
+      else if (hidden && app.mode === 'host' && app.queue.length <= 3) await new Promise(r => later(r, fxDuration(next.fx || []) / spd()));
       app.view = next;
       board.update(next);
       board.disp = next.players.map(p => p.pos);
@@ -438,11 +472,15 @@ async function pump() {
   } finally { app.busy = false; }
   if (app.mode !== 'guest') { scheduleBots(); scheduleAuctionTimer(); }
   else if (app.autoplay && app.view && !app.view.over && pendingActors(app.view).includes(app.me)) {
-    clearTimeout(app.botTimer);
-    app.botTimer = setTimeout(() => { if (pendingActors(app.view).includes(app.me)) act(botAction(app.view, app.me)); }, 400);
+    clearLater(app.botTimer);
+    app.botTimer = later(() => { if (pendingActors(app.view).includes(app.me)) act(botAction(app.view, app.me)); }, 400);
   }
 }
 
+function fxDuration(fx) {
+  const T = { dice: 1250, step: 200, warp: 450, land: 150, cash: 260, pay: 420, mark: 500, levelup: 1650, buy: 500, invest: 450, fivex: 1650, auction: 1150, sold: 1550, stockBuy: 300, stockSell: 300, event: 2000, card: 300, usecard: 1150, msg: 1050 };
+  return fx.reduce((t, f) => t + (T[f.t] || 0), 0) + 600;
+}
 async function animate(fx, ns) {
   const prev = app.view;
   board.speed = spd();
@@ -483,6 +521,27 @@ async function animate(fx, ns) {
     await banner(`<img class="bn-av" src="${IMG.av(p.avatar)}"><div class="bn-big" style="color:${p.color}">${ns.cur === app.me ? 'あなた' : esc(p.name)}の番</div>`, ns.cur === app.me ? 900 : 650, 'turn');
   }
 }
+
+// ---- テスト用: 自分の番にパネルの操作部品をランダムにクリックする ----
+function fuzzTick() {
+  if (!app.fuzz || !app.view || app.view.over) return;
+  const P = app.view.pend;
+  if (!P || !pendingActors(app.view).includes(app.me)) return;
+  const key = P.id + ':' + P.type;
+  app.fz = app.fz?.key === key ? app.fz : { key, n: 0, t0: Date.now() };
+  app.fz.n++;
+  if (app.fz.n > 6) { act(botAction(app.view, app.me)); return; }
+  const cf = $('#cf-y'); if (cf && !$('#modal').hidden) { cf.click(); return; }
+  if (!$('#modal').hidden) { $('#modal').hidden = true; }
+  const panel = $('#panel');
+  panel.querySelectorAll('input[type=range]').forEach(r => { r.value = Math.floor(Math.random() * (+r.max || 1)); r.dispatchEvent(new Event('input')); });
+  panel.querySelectorAll('input[type=number]').forEach(r => { r.value = Math.round((+r.min || 0) + Math.random() * ((+r.max || 100) - (+r.min || 0))); });
+  const cands = [...panel.querySelectorAll('button:not([disabled]), summary')].filter(b => !b.closest('.locked'));
+  const tiles = pickHandler ? pickHandler.opts : [];
+  if (tiles.length && Math.random() < 0.4) { pickHandler.onPick(tiles[Math.floor(Math.random() * tiles.length)]); return; }
+  if (cands.length) cands[Math.floor(Math.random() * cands.length)].click();
+}
+setInterval(() => { if (app.fuzz && !app.busy) fuzzTick(); }, 350);
 
 // 設定による自動応答（銀行通過時の株画面を飛ばす等）
 function autoAnswer(s) {
@@ -569,7 +628,7 @@ function showEvent(f, ns) {
   return new Promise(res => {
     const m = modal(`<div class="evshow ${good ? 'good' : 'bad'}">
       <div class="evs-no">No.${String(f.no).padStart(2, '0')} <small>${EVENT_GROUPS[Math.floor(f.no / 10)]}</small></div>
-      <div class="evs-t">${esc(ev.title)}</div><div class="evs-d">${esc(ev.text)}</div>
+      <div class="evs-t">${esc(ev.title)}</div>${ev.e.k === 'card' ? `<img class="evs-card" src="${IMG.card(ev.e.id)}">` : ''}<div class="evs-d">${esc(ev.text)}</div>
       <div class="evs-who">${esc(ns.players[f.p].name)}のイベント</div>
       <button class="btn primary" data-close>OK</button></div>`, { cls: 'ev', onClose: res });
     setTimeout(() => { if (!$('#modal').hidden && m.box.querySelector('.evshow')) m.close(); }, (f.p === app.me ? 3200 : 2000) / spd());
@@ -584,7 +643,17 @@ function showEmote(p, k) {
 }
 
 // ---------------- HUD / パネル ----------------
+const BASE_TITLE = document.title;
+function notifyTurn(s) {
+  const mine = s.pend && !s.over && pendingActors(s).includes(app.me);
+  if (mine && document.hidden) {
+    document.title = s.pend.type === 'auction' ? '【入札してね】' + BASE_TITLE : '【あなたの番】' + BASE_TITLE;
+    if (!app._pinged) { app._pinged = true; sfx.turn(); }
+  } else if (!document.hidden) { document.title = BASE_TITLE; app._pinged = false; }
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { document.title = BASE_TITLE; app._pinged = false; } });
 function renderAll(s) {
+  notifyTurn(s);
   renderHud(s);
   renderPanel($('#panel'), s, app.me, panelCtx);
   $('#panel').classList.remove('locked');
@@ -755,7 +824,7 @@ function tileInfo(i) {
 
 // ---------------- 結果 ----------------
 function showResults(s) {
-  clearTimeout(app.botTimer);
+  clearLater(app.botTimer);
   if (app.mode === 'host') LS.del('hostsave');
   if (app.mode === 'solo') LS.del('solosave');
   const why = s.over.reason === 'target' ? `${esc(s.players[s.over.p].name)}が目標金額を達成して銀行に到着！` : `${esc(s.players[s.over.p].name)}の総資産がマイナスになりました`;
@@ -837,4 +906,4 @@ document.addEventListener('keydown', e => {
   }
 })();
 // デバッグ用
-window.__ok = { app, E, board, botAction, render: () => renderAll(app.view), setAuto(v) { app.autoplay = v; if (app.mode === 'guest') pump(); else scheduleBots(); } };
+window.__ok = { app, E, board, botAction, render: () => renderAll(app.view), setFuzz(v) { app.fuzz = v; }, setAuto(v) { app.autoplay = v; if (app.mode === 'guest') pump(); else scheduleBots(); } };

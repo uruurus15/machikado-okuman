@@ -82,6 +82,7 @@ export function chooseDir(s, pid, P) {
 export function botAction(s, pid) {
   const P = s.pend, p = s.players[pid];
   const cash = p.cash, sp = E.spendPower(s, pid);
+  const insiderStyle = p.style === 'insider';
   switch (P.type) {
     case 'pre': {
       if (!P.afterAuction && cash < 60) {
@@ -106,7 +107,7 @@ export function botAction(s, pid) {
       return { t: 'roll' };
     }
     case 'dir': return { t: 'dir', to: chooseDir(s, pid, P) };
-    case 'buy': return { t: cash >= P.cost ? 'yes' : 'no' };
+    case 'buy': return { t: (insiderStyle ? sp : cash) >= P.cost ? 'yes' : 'no' };
     case 'build': {
       const o = s.sq[P.i];
       const own = E.ownedInArea(s, o.area, pid);
@@ -121,7 +122,7 @@ export function botAction(s, pid) {
       for (const i of P.opts) { const o = s.sq[i]; const v = E.ownedInArea(s, o.area, pid) * 1000 + E.investRoom(s, i); if (v > bv) { bv = v; best = i; } }
       const bo = s.sq[best];
       const insider = p.shares[bo.area] >= 10 || E.ownedInArea(s, bo.area, pid) >= 2;
-      const amt = Math.min(RULES.investMaxOnce, E.investRoom(s, best), cash - (insider ? 50 : 150));
+      const amt = insiderStyle ? Math.min(RULES.investMaxOnce, E.investRoom(s, best), sp) : Math.min(RULES.investMaxOnce, E.investRoom(s, best), cash - (insider ? 50 : 150));
       return amt > 0 ? { t: 'invest', i: best, amt } : { t: 'no' };
     }
     case 'fivex': {
@@ -131,6 +132,20 @@ export function botAction(s, pid) {
       return { t: good && cash - P.cost > 600 ? 'yes' : 'no' };
     }
     case 'stock': {
+      if (insiderStyle && !P.bought) {
+        // 増資余地の大きいエリアの株を限界まで買う
+        let best = null, bv = 0;
+        for (const a in s.areas) {
+          if ((P.sold || []).includes(a)) continue;
+          const room = s.areas[a].tiles.filter(i => s.sq[i].owner === pid && E.isShopLike(s.sq[i])).reduce((t, i) => t + E.investRoom(s, i), 0);
+          if (room > bv) { bv = room; best = a; }
+        }
+        if (best) {
+          const n = Math.min(RULES.stockMaxBuy, Math.floor((cash - 50) / E.stockPrice(s, best)));
+          if (n > 0) return { t: 'buy', a: best, n };
+        }
+        return { t: 'done' };
+      }
       if (!P.bought) {
         const a = bestShareArea(s, pid);
         const pr = E.stockPrice(s, a);

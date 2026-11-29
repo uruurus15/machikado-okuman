@@ -856,6 +856,7 @@ function stockAction(s, P, pid, p, a) {
   if (!(n > 0)) return '株数を入力してください';
   if (a.t === 'buy') {
     if (P.bought) return '株を買えるのは1回につき1エリアまでです';
+    if ((P.sold || []).includes(a.a)) return '同じ訪問で売ったエリアの株は買い戻せません';
     if (n > RULES.stockMaxBuy) return '1回に買えるのは99株までです';
     const pr = stockPrice(s, a.a);
     if (pr * n > p.cash) return '現金が足りません';
@@ -865,11 +866,12 @@ function stockAction(s, P, pid, p, a) {
     fx(s, { t: 'stockBuy', p: pid, a: a.a, n, amt: pr * n });
     if (n >= RULES.stockBigTrade) fx(s, { t: 'stock', a: a.a, before, after: stockPrice(s, a.a), why: '大口買い' });
     log(s, `${p.name}は${A.name}の株を${n}株購入（${yen(pr * n)}）`);
-    s.pend = { ...P, id: ++s.seq, bought: true };
+    s.pend = { ...P, id: ++s.seq, bought: a.a };
     return;
   }
   if (a.t === 'sell') {
     if (!P.sell) return 'ここでは株を売れません';
+    if (P.bought === a.a) return '同じ訪問で買ったエリアの株はすぐには売れません';
     if (n > p.shares[a.a]) return '株が足りません';
     const pr = stockPrice(s, a.a);
     p.cash += pr * n; p.shares[a.a] -= n;
@@ -877,7 +879,7 @@ function stockAction(s, P, pid, p, a) {
     fx(s, { t: 'stockSell', p: pid, a: a.a, n, amt: pr * n });
     if (n >= RULES.stockBigTrade) fx(s, { t: 'stock', a: a.a, before: pr, after: stockPrice(s, a.a), why: '大口売り' });
     log(s, `${p.name}は${A.name}の株を${n}株売却（${yen(pr * n)}）`);
-    s.pend = { ...P, id: ++s.seq };
+    s.pend = { ...P, id: ++s.seq, sold: [...(P.sold || []), a.a] };
     return;
   }
   return '不明な操作';
