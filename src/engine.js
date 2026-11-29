@@ -395,6 +395,12 @@ const TASK = {
   debt(s, t) {
     const pid = t.p, p = s.players[pid];
     if (p.cash >= 0) return;
+    const lk = p.cards.indexOf('loan');
+    if (lk >= 0) {
+      p.cards.splice(lk, 1); fx(s, { t: 'usecard', p: pid, id: 'loan' });
+      gain(s, pid, RULES.loanAmt, '緊急融資'); log(s, `${p.name}の緊急融資カードが発動（${yen(RULES.loanAmt)}）`);
+      if (p.cash >= 0) return;
+    }
     if (total(s, pid) < 0) { finish(s, 'bankrupt', pid); return; }
     if (Object.values(p.shares).some(n => n > 0)) {
       ask(s, { type: 'liquidate', actor: pid, need: -p.cash });
@@ -406,13 +412,35 @@ const TASK = {
     ask(s, { type: 'forceSell', actor: pid, need: -p.cash, opts: mine });
     front(s, { k: 'debt', p: pid });
   },
-  afterRent(s, t) {
-    const pid = s.cur, o = s.sq[t.i];
-    if (o.owner < 0 || o.owner === pid) return;
-    const cost = o.value * RULES.fiveX;
-    if (spendPower(s, pid) >= cost && s.players[pid].cash >= 0) ask(s, { type: 'fivex', actor: pid, i: t.i, cost });
+  // 他人の物件での支払い。払う側→受け取る側の順に、リアクションカードを使うか聞く
+  payRent(s, t) {
+    const pid = s.cur, p = s.players[pid], o = s.sq[t.i], owner = s.players[o.owner];
+    if (t.stage === 0) {
+      t.stage = 1;
+      const cs = [...new Set(p.cards.filter(c => CARDS[c].react === 'pay'))];
+      if (cs.length) { front(s, t); ask(s, { type: 'react', actor: pid, side: 'pay', i: t.i, amt: t.r, opts: cs }); return; }
+    }
+    if (t.stage === 1) {
+      t.stage = 2;
+      const cs = [...new Set(owner.cards.filter(c => CARDS[c].react === 'own'))];
+      if (t.r > 0 && cs.length) { front(s, t); ask(s, { type: 'react', actor: o.owner, side: 'own', i: t.i, amt: t.r, opts: cs }); return; }
+    }
+    const r = t.r;
+    if (r <= 0) { log(s, `${p.name}は${o.name}で払わずにすんだ`); return; }
+    pay(s, pid, o.owner, r, `${o.name}${isShopLike(o) ? 'でお買い物' : ''}`);
+    stat(s, pid, 'rentPaid', r); stat(s, o.owner, 'rentGot', r);
+    if (s.stats && r > s.stats[pid].maxRent) s.stats[pid].maxRent = r;
+    log(s, `${p.name}は${owner.name}の${o.name}で${yen(r)}払った`);
+    if (isShopLike(o)) dividends(s, o.area, r, pid);
   },
-  auction(s, t) { startAuction(s, t.i, t.seller, t.forced); },
+  afterRent(s, t) {
+    const pid = s.cur, o = s.sq[t.i], p = s.players[pid];
+    if (o.owner < 0 || o.owner === pid || p.cash < 0) return;
+    const cost = o.value * RULES.fiveX, cost3 = o.value * 3, sp = spendPower(s, pid);
+    const can3 = isShopLike(o) && p.cards.includes('fivex3') && sp >= cost3;
+    if (sp >= cost || can3) ask(s, { type: 'fivex', actor: pid, i: t.i, cost, cost3: can3 ? cost3 : 0, can5: sp >= cost });
+  },
+  auction(s, t) { startAuction(s, t.i, t.seller, t.forced, t.mul); },
   resume(s, t) { if (t.then) front(s, ...t.then); },
   reask(s) { ask(s, { type: 'pre', actor: s.cur, afterAuction: true }); },
 };
@@ -470,15 +498,8 @@ function landProperty(s, pid, i) {
   } else {
     const r = rentOf(s, i, pid);
     if (o.b === 'gate') o.fee += 10;
-    if (r > 0) {
-      pay(s, pid, o.owner, r, `${o.name}${isShopLike(o) ? 'でお買い物' : ''}`);
-      stat(s, pid, 'rentPaid', r); stat(s, o.owner, 'rentGot', r);
-      if (s.stats && r > s.stats[pid].maxRent) s.stats[pid].maxRent = r;
-      log(s, `${p.name}は${owner.name}の${o.name}で${yen(r)}払った`);
-      if (isShopLike(o)) dividends(s, o.area, r, pid);
-    } else if (owner.closedLeft > 0) {
-      fx(s, { t: 'msg', text: `${o.name}は休業中` });
-    }
+    if (r > 0) { front(s, { k: 'payRent', i, r, stage: 0 }, { k: 'debt', p: pid }, { k: 'afterRent', i }); return; }
+    if (owner.closedLeft > 0) fx(s, { t: 'msg', text: `${o.name}は休業中` });
   }
   front(s, { k: 'debt', p: pid }, { k: 'afterRent', i });
 }
@@ -522,10 +543,10 @@ function setBuilding(s, i, b) {
 }
 
 // ---------------- 競売 ----------------
-function startAuction(s, i, seller, forced) {
+function startAuction(s, i, seller, forced, mul = 1) {
   const o = s.sq[i];
   const actors = s.players.map(p => p.i).filter(j => j !== seller);
-  const min = forced ? Math.round(o.value * 0.8) : o.value;
+  const min = forced ? Math.round(o.value * 0.8) : Math.round(o.value * mul);
   ask(s, { type: 'auction', actor: -1, actors, i, seller, forced, min, bids: {}, timer: RULES.bidSeconds });
   fx(s, { t: 'auction', i, seller, forced });
   log(s, `${pn(s, seller)}の${o.name}が${forced ? '強制' : ''}競売に（最低${yen(min)}）`);
@@ -768,19 +789,41 @@ function handle(s, P, pid, p, a) {
       front(s, { k: 'debt', p: pid });
       return;
     }
-    case 'fivex':
+    case 'fivex': {
+      const three = a.t === 'yes3' && P.cost3 > 0 && p.cards.includes('fivex3');
+      if (a.t === 'yes' && P.can5 === false) return '5倍買いするお金が足りません';
       done(s);
-      if (a.t === 'yes') {
-        if (spendPower(s, pid) < P.cost) return;
+      if (a.t === 'yes' || three) {
+        const cost = three ? P.cost3 : P.cost;
+        if (spendPower(s, pid) < cost) return;
         const o = s.sq[P.i], prev = o.owner;
-        p.cash -= P.cost;
+        p.cash -= cost;
+        // 持ち主には店価格の3倍（3倍買い券なら払った全額）、残りは銀行へ
         s.players[prev].cash += o.value * RULES.fiveXToOwner;
         o.owner = pid;
-        fx(s, { t: 'fivex', p: pid, from: prev, i: P.i, amt: P.cost }); stat(s, pid, 'fivex', 1);
-        log(s, `${p.name}が${o.name}を5倍買い！（${yen(P.cost)}）`);
+        if (three) { p.cards.splice(p.cards.indexOf('fivex3'), 1); fx(s, { t: 'usecard', p: pid, id: 'fivex3' }); }
+        fx(s, { t: 'fivex', p: pid, from: prev, i: P.i, amt: cost, three }); stat(s, pid, 'fivex', 1);
+        log(s, `${p.name}が${o.name}を${three ? '3倍買い券で' : '5倍買い！'}（${yen(cost)}）`);
         front(s, { k: 'debt', p: pid });
       }
       return;
+    }
+    case 'react': {
+      if (a.t === 'no') { done(s); return; }
+      if (a.t !== 'react' || !P.opts.includes(a.id) || !p.cards.includes(a.id)) return 'カードを選んでください';
+      done(s);
+      const task = s.q.find(t => t.k === 'payRent');
+      p.cards.splice(p.cards.indexOf(a.id), 1);
+      fx(s, { t: 'usecard', p: pid, id: a.id });
+      if (task) {
+        const before = task.r;
+        if (a.id === 'halfpay') task.r = Math.round(task.r / 2);
+        if (a.id === 'shield') task.r = 0;
+        if (a.id === 'rentup') task.r = task.r * 2;
+        log(s, `${p.name}の「${CARDS[a.id].name}」で支払いが${yen(before)}→${yen(task.r)}に`);
+      }
+      return;
+    }
     case 'stock': return stockAction(s, P, pid, p, a);
     case 'cardshop': {
       if (a.t === 'no') { done(s); return; }
@@ -907,6 +950,17 @@ function useCard(s, pid, a) {
   const k = p.cards.indexOf(a.id);
   if (k < 0) return 'そのカードを持っていません';
   const id = a.id;
+  if (CARDS[id].react) return 'このカードは決まった場面で使います';
+  if (id === 'auction2') {
+    const o = s.sq[a.i];
+    if (!o || o.owner !== pid) return '競売に出す自分の物件を選んでください';
+    p.cards.splice(k, 1); s.usedCard = true;
+    fx(s, { t: 'usecard', p: pid, id });
+    log(s, `${p.name}は「${CARDS[id].name}」で${o.name}を競売に（最低${yen(o.value * 2)}）`);
+    s.pend = null;
+    front(s, { k: 'auction', i: a.i, seller: pid, forced: false, mul: 2 }, { k: 'resume', then: [{ k: 'reask' }] });
+    return;
+  }
   if (id === 'wild') {
     const miss = MARKS.filter(m => !p.marks[m.id]);
     if (!miss.length) return 'スタンプはそろっています';
@@ -941,8 +995,11 @@ function useCard(s, pid, a) {
     case 'close': case 'snail': {
       const q = s.players[a.p];
       if (!q || (a.p === pid && id === 'close')) { p.cards.splice(k, 0, id); s.usedCard = false; return '相手を選んでください'; }
-      if (id === 'close') { q.closedLeft = Math.max(q.closedLeft, 1); fx(s, { t: 'msg', text: `${q.name}の店が休業！` }); }
-      else { q.snail = true; fx(s, { t: 'msg', text: a.p === pid ? `${q.name}は のろのろ呪文で慎重に進む` : `${q.name}に のろのろ呪文！` }); }
+      let tg = q;
+      const mk = a.p !== pid ? q.cards.indexOf('counter') : -1;
+      if (mk >= 0) { q.cards.splice(mk, 1); fx(s, { t: 'usecard', p: q.i, id: 'counter' }); log(s, `${q.name}のはね返しミラーで${p.name}にはね返った`); tg = p; }
+      if (id === 'close') { tg.closedLeft = Math.max(tg.closedLeft, 1); fx(s, { t: 'msg', text: `${tg.name}の店が休業！` }); }
+      else { tg.snail = true; fx(s, { t: 'msg', text: a.p === pid ? `${tg.name}は のろのろ呪文で慎重に進む` : `${tg.name}に のろのろ呪文！` }); }
       reask(); return;
     }
   }

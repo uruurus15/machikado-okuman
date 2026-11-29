@@ -282,6 +282,10 @@ export class BoardView {
       if (label) { const t = el('text', { x: o.x * TS + TW / 2, y: o.y * TS - 8, class: 'hl-label' + (c && c.includes('danger') ? ' danger' : '') }, this.gHi); t.textContent = label; }
     }
   }
+  grow(i) {
+    const g = this.tiles[i]; if (!g) return;
+    g.classList.remove('grow'); void g.getBBox(); g.classList.add('grow');
+  }
   flash(i) {
     const g = this.tiles[i]; if (!g) return;
     g.classList.remove('flash'); void g.getBBox(); g.classList.add('flash');

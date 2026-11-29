@@ -21,7 +21,7 @@ export function waitingText(s) {
     liquidate: `${nm}が株を売ってお金を作っています`, forceSell: `${nm}が競売に出す店を選んでいます`,
     auction: '競売の入札待ち', warp: `${nm}がヘリの行き先を選んでいます`, warpPick: `${nm}が行き先を選んでいます`,
     liveUp: `${nm}がライブハウスを考え中`, realty: `${nm}が不動産屋で物件を探しています`, rebuild: `${nm}が改築を考え中`,
-    freeInvest: `${nm}が増資する店を選んでいます`, areaPick: `${nm}がエリアを選んでいます`,
+    freeInvest: `${nm}が増資する店を選んでいます`, areaPick: `${nm}がエリアを選んでいます`, react: `${nm}がカードを使うか考え中`,
   };
   return T[P.type] || '考え中…';
 }
@@ -106,8 +106,8 @@ const PANELS = {
     const miss = MARKS.filter(m => !p.marks[m.id]);
     const goal = miss.length ? `あと ${miss.map(m => `<img class="mk" src="${IMG.mark(m.id)}" title="${m.name}">`).join('')} を集めて銀行へ` : '<b>スタンプ完成！</b> 銀行へ行くとサラリー';
     const reach = E.total(s, me) >= s.target ? '<div class="pnote good">目標金額に到達！銀行に着けば勝利です</div>' : '';
-    const cards = p.cards.map((id, k) => `<button class="hand-card ${s.usedCard ? 'off' : ''}" data-card="${id}" data-k="${k}" title="${esc(CARDS[id].desc)}">
-      <img src="${IMG.card(id)}"><span>${esc(CARDS[id].name)}</span></button>`).join('');
+    const cards = p.cards.map((id, k) => `<button class="hand-card ${s.usedCard || CARDS[id].react ? 'off' : ''} ${CARDS[id].react ? 'react' : ''}" data-card="${id}" data-k="${k}" title="${esc(CARDS[id].desc)}">
+      <img src="${IMG.card(id)}"><span>${esc(CARDS[id].name)}</span>${CARDS[id].react ? '<i class="hc-tag">その場で使う</i>' : ''}</button>`).join('');
     const props = s.sq.filter(o => o.owner === me).length;
     const lots = s.sq.filter(o => o.owner === me && o.t === 'lot' && o.b).map(o => o.i);
     // 前の自分の番のあとに起きたこと（ログから）
@@ -121,16 +121,20 @@ const PANELS = {
       <button class="btn huge primary" id="btn-roll">サイコロを振る<small>Space</small></button>
       ${p.cards.length ? `<div class="hand">${cards}</div><div class="pnote small">${s.usedCard ? 'このターンはもうカードを使いました' : 'クリックで使用（1ターン1枚）'}</div>` : ''}
       <div id="card-sub"></div>
-      ${lots.length && !s.rebuilt ? `<button class="linkbtn" id="btn-rebuild">空き地を改築する…</button>` : ''}
-      ${props ? `<button class="linkbtn" id="btn-auc">自分の物件を競売に出す…</button>` : ''}
+      ${(lots.length && !s.rebuilt) || props ? `<div class="pre-menu">
+        ${lots.length && !s.rebuilt ? `<button class="pm-btn" id="btn-rebuild"><img src="${IMG.b('conv')}"><b>空き地を改築</b><small>1ターン1回</small></button>` : ''}
+        ${props ? `<button class="pm-btn" id="btn-auc"><img src="${IMG.sp('bank')}"><b>物件を競売に出す</b><small>手数料なし</small></button>` : ''}
+      </div>` : ''}
       ${recap}
     </div>`));
     root.querySelector('#btn-roll').addEventListener('click', () => ctx.act({ t: 'roll' }));
     const sub = root.querySelector('#card-sub');
     root.querySelectorAll('.hand-card').forEach(b => b.addEventListener('click', () => {
-      if (s.usedCard) return;
       const id = b.dataset.card;
+      if (CARDS[id].react) { ctx.toast(`「${CARDS[id].name}」は${CARDS[id].react === 'auto' ? '条件がそろうと自動で働きます' : CARDS[id].react === 'buy' ? '他人の店に止まって5倍買いするときに使えます' : '物件での支払いのときに使うか聞かれます'}`); return; }
+      if (s.usedCard) return;
       sub.innerHTML = '';
+      if (id === 'auction2') { pickOwn(`「${CARDS[id].name}」で競売に出す物件（最低入札が店価格の2倍）`, i => ctx.act({ t: 'card', id, i }), true); return; }
       const need = cardNeeds(s, me, id);
       if (!need) { ctx.act({ t: 'card', id }); return; }
       sub.appendChild(h(`<div class="subpick"><div class="ph-s">「${esc(CARDS[id].name)}」${esc(need.q)}</div><div class="chips">${need.opts.map(o => `<button class="chip" data-v='${JSON.stringify(o.v)}' ${o.style ? `style="${o.style}"` : ''}>${o.label}</button>`).join('')}</div><button class="linkbtn" data-cancel>やめる</button></div>`));
@@ -151,20 +155,24 @@ const PANELS = {
         sub.querySelector('[data-cancel]').addEventListener('click', () => { sub.innerHTML = ''; ctx.clearPick(); });
       };
       if (lots.length === 1) { pickLot(lots[0]); return; }
-      sub.appendChild(h(`<div class="subpick"><div class="ph-s">改築する建物をボードでクリック</div><button class="linkbtn" data-cancel>やめる</button></div>`));
-      sub.querySelector('[data-cancel]').addEventListener('click', () => { sub.innerHTML = ''; ctx.clearPick(); });
-      ctx.pickTiles(lots, pickLot);
+      pickFrom('改築する建物を選んでください', lots, pickLot);
     });
-    const auc = root.querySelector('#btn-auc');
-    if (auc) auc.addEventListener('click', () => {
+    // 自分の物件を一覧（とボード）から選ぶ
+    function pickFrom(title, opts, onPick) {
       sub.innerHTML = '';
-      sub.appendChild(h(`<div class="subpick"><div class="ph-s">競売に出す物件をボードでクリック（手数料なし。入札がなければ銀行が店価格で買取）</div><button class="linkbtn" data-cancel>やめる</button></div>`));
+      sub.appendChild(h(`<div class="subpick"><div class="sp-h">${title}<button class="linkbtn" data-cancel>やめる</button></div>
+        <div class="ilist">${opts.map(i => { const o = s.sq[i], A = s.areas[o.area]; return `<button class="irow" data-i="${i}" style="--ac:${A.color}"><b>${esc(o.name)}</b><span>${esc(A.name)} ・ ${yen(o.value)}</span></button>`; }).join('')}</div>
+        <div class="pnote small">ボードのマスをクリックしても選べます</div></div>`));
+      sub.querySelectorAll('[data-i]').forEach(b => b.addEventListener('click', () => onPick(+b.dataset.i)));
       sub.querySelector('[data-cancel]').addEventListener('click', () => { sub.innerHTML = ''; ctx.clearPick(); });
+      ctx.pickTiles(opts, onPick);
+    }
+    function pickOwn(title, go, double) {
       const opts = s.sq.filter(o => o.owner === me).map(o => o.i);
-      ctx.pickTiles(opts, i => {
-        ctx.confirm(`「${s.sq[i].name}」（店価格 ${yen(s.sq[i].value)}）を競売に出しますか？`, () => ctx.act({ t: 'auction', i }));
-      });
-    });
+      pickFrom(title, opts, i => ctx.confirm(`「${s.sq[i].name}」を最低 ${yen(s.sq[i].value * (double ? 2 : 1))} で競売に出しますか？<br><small>手数料なし。入札がなければ銀行が店価格で買い取ります</small>`, () => go(i)));
+    }
+    const auc = root.querySelector('#btn-auc');
+    if (auc) auc.addEventListener('click', () => pickOwn('競売に出す物件を選んでください', i => ctx.act({ t: 'auction', i })));
   },
 
   dir(root, s, me, P, ctx) {
@@ -240,13 +248,24 @@ const PANELS = {
     ctx.pickTiles(P.opts, i => { sel = i; upd(); });
   },
 
+  react(root, s, me, P, ctx) {
+    const o = s.sq[P.i], payer = s.players[s.cur];
+    const title = P.side === 'pay' ? `${esc(o.name)}で ${yen(P.amt)} の支払い` : `${esc(payer.name)}があなたの${esc(o.name)}で ${yen(P.amt)} 払います`;
+    root.appendChild(h(`<div>${head(title, 'リアクションカードを使いますか？')}
+      <div class="cgrid">${P.opts.map(id => `<button class="ccard react" data-r="${id}"><img src="${IMG.card(id)}"><div class="cc-n">${CARDS[id].name}</div><div class="cc-d">${CARDS[id].desc}</div>
+        <div class="cc-p">${id === 'halfpay' ? `→ ${yen(Math.round(P.amt / 2))}` : id === 'shield' ? '→ 0円' : `→ ${yen(P.amt * 2)}`}</div></button>`).join('')}</div>
+      ${btns(B({ t: 'no' }, '使わない'))}</div>`));
+    root.querySelectorAll('[data-r]').forEach(b => b.addEventListener('click', () => ctx.act({ t: 'react', id: b.dataset.r })));
+    wire(root, ctx);
+  },
+
   fivex(root, s, me, P, ctx) {
     const o = s.sq[P.i];
-    root.appendChild(h(`<div>${head('5倍買いしますか？')}
+    root.appendChild(h(`<div>${head(P.cost3 ? '5倍買い（3倍買い券が使えます）' : '5倍買いしますか？')}
       ${shopCard(s, P.i, `<div class="sc-own">${areaOwners(s, o.area)}</div>`)}
-      <div class="pnote">支払い <b>${yen(P.cost)}</b>（持ち主に${yen(o.value * 3)}、残りは銀行へ）</div>
-      ${spendLine(s, me, P.cost)}
-      ${btns(B({ t: 'yes' }, '5倍買いする', 'danger'), B({ t: 'no' }, 'しない', 'primary'))}</div>`));
+      <div class="pnote">5倍買い <b>${yen(P.cost)}</b>（持ち主に${yen(o.value * 3)}、残りは銀行へ）${P.cost3 ? `<br><img class="mini-card" src="${IMG.card('fivex3')}">3倍買い券なら <b class="good">${yen(P.cost3)}</b>（全額が持ち主へ）` : ''}</div>
+      ${spendLine(s, me, P.cost3 || P.cost)}
+      ${btns(P.cost3 ? B({ t: 'yes3' }, `3倍買い券で買う（${yen(P.cost3)}）`, 'danger') : '', P.can5 !== false ? B({ t: 'yes' }, '5倍買いする', P.cost3 ? '' : 'danger') : '', B({ t: 'no' }, 'しない', 'primary'))}</div>`));
     wire(root, ctx);
   },
 

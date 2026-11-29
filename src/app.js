@@ -319,7 +319,7 @@ function act(a) {
 function lockPanel() { setLocked(true); }
 function setLocked(on) { for (const el of [$('#panel'), $('#bigpop-box')]) el.classList.toggle('locked', on); }
 // 競売の入札・イベントの選択は画面中央の大きなポップアップで出す
-const BIG = new Set(['event', 'auction', 'cardshop']);
+const BIG = new Set(['event', 'auction', 'cardshop', 'buy', 'build', 'invest', 'fivex', 'stock', 'liquidate', 'forceSell', 'liveUp', 'freeInvest', 'areaPick', 'playerPick', 'react', 'rebuild']);
 const WATCH = new Set(['event', 'cardshop']); // 他人が選んでいる様子もポップアップで見せる
 const bigOpen = () => !$('#bigpop').hidden;
 const activePanel = () => bigOpen() ? $('#bigpop-box') : $('#panel');
@@ -445,6 +445,7 @@ function onHostData(conn, d) {
   }
   if (d.t === 'emote') { app.host.broadcast(d); showEmote(d.p, d.k); return; }
   if (d.t === 'peek') { app.host.broadcast(d); showPeek(d.p, d.k, d.id); return; }
+  if (d.t === 'chat' && app.s) { const pid = app.s.seatTokens.indexOf(conn._token); if (pid < 0) return; const m = { t: 'chat', p: pid, text: String(d.text || '').slice(0, 60) }; app.host.broadcast(m); addChat(pid, m.text); return; }
   if (d.t === 'profile' && !app.s) {
     const st = app.lobby.seats.find(x => x.token === conn._token);
     if (st) { st.name = (d.name || st.name).slice(0, 8); st.avatar = d.avatar | 0; lobbyChanged(); }
@@ -507,6 +508,7 @@ function onGuestData(d) {
   if (d.t === 'err') { toast(d.err); setLocked(false); return; }
   if (d.t === 'emote') { showEmote(d.p, d.k); return; }
   if (d.t === 'peek') { if (d.p !== app.me) showPeek(d.p, d.k, d.id); return; }
+  if (d.t === 'chat') { if (d.p !== app.me) addChat(d.p, d.text); return; }
   if (d.t === 'state') {
     const first = !app.s;
     app.s = d.s;
@@ -534,6 +536,8 @@ const board = new BoardView($('#board'), $('#board-wrap'));
 new ResizeObserver(() => board.fit()).observe($('#board-wrap'));
 board.enablePan();
 // 拡大ボタン（スマホ）
+$('#bigpop-peek').onclick = () => $('#bigpop').classList.add('peeking');
+$('#bigpop-back').onclick = () => $('#bigpop').classList.remove('peeking');
 $('#zoom-in').onclick = () => { board.setZoom(board.zoom * 1.3); };
 $('#zoom-out').onclick = () => { board.setZoom(board.zoom / 1.3); };
 $('#zoom-all').onclick = () => { if (board.zoom > 1.01) board.setZoom(1); else { board.userZoom = null; board.manual = false; board.applyView(); board.follow(board.disp[app.view?.cur ?? 0] ?? 0, true); } };
@@ -590,7 +594,7 @@ async function animate(fx, ns) {
       case 'unmark': toast(`${esc(ns.players[f.p].name)}のスタンプが1つ消えた`); break;
       case 'levelup': sfx.levelup(); await banner(`<div class="bn-big">レベルアップ！</div><div>${esc(ns.players[f.p].name)} Lv.${f.level}　サラリー <b>${yen(f.amt)}</b></div>`, 1500, 'gold'); break;
       case 'buy': board.paintTile(ns, f.i); board.flash(f.i); sfx.buy(); floatAt(f.i, `${shortYen(f.amt)}で購入`, 'neutral'); moneyFx(f.p, -f.amt, '', true); await wait(500 / spd()); break;
-      case 'invest': board.paintTile(ns, f.i); board.flash(f.i); sfx.buy(); floatAt(f.i, `+${shortYen(f.amt)} 増資`, 'good'); if (!f.free) moneyFx(f.p, -(f.paid ?? f.amt), '', true); await wait(450 / spd()); break;
+      case 'invest': board.paintTile(ns, f.i); board.flash(f.i); board.grow(f.i); sparkle(f.i, 10); sfx.buy(); floatAt(f.i, `▲ +${shortYen(f.amt)} 増資`, 'good big'); if (!f.free) moneyFx(f.p, -(f.paid ?? f.amt), '', true); await wait(450 / spd()); break;
       case 'fivex': board.paintTile(ns, f.i); sfx.auction(); await banner(`<div class="bn-big">5倍買い！</div><div>${esc(ns.players[f.p].name)}が「${esc(ns.sq[f.i].name)}」を${yen(f.amt)}で買い取った</div>`, 1500, 'red'); break;
       case 'auction': sfx.auction(); await banner(`<div class="bn-big">${f.forced ? '強制競売' : '競売'}</div><div>「${esc(ns.sq[f.i].name)}」</div>`, 1000); break;
       case 'sold': board.paintTile(ns, f.i); board.flash(f.i); sfx.buy();
@@ -696,6 +700,23 @@ function banner(html, ms = 1000, cls = '') {
   b.className = 'banner on ' + cls; b.innerHTML = html;
   return new Promise(r => { setTimeout(() => { b.classList.remove('on'); setTimeout(r, 150); }, ms / spd()); });
 }
+// キラキラ（店の成長・株価上昇）
+function sparkle(i, n = 8) {
+  const [x, y] = board.tileCenterPx(i);
+  for (let k = 0; k < n; k++) {
+    const d = document.createElement('div'); d.className = 'spark';
+    const a = Math.PI * 2 * k / n + Math.random() * 0.5, r = 34 + Math.random() * 26;
+    d.style.left = x + 'px'; d.style.top = y + 'px'; d.style.setProperty('--dx', Math.cos(a) * r + 'px'); d.style.setProperty('--dy', Math.sin(a) * r - 10 + 'px');
+    $('#fxlayer').appendChild(d); setTimeout(() => d.remove(), 900);
+  }
+}
+function arrowAt(i, up) {
+  const [x, y] = board.tileCenterPx(i);
+  const d = document.createElement('div'); d.className = 'stock-arrow ' + (up ? 'up' : 'down'); d.textContent = up ? '▲' : '▼';
+  d.style.left = x + 'px'; d.style.top = y + 'px';
+  $('#fxlayer').appendChild(d); setTimeout(() => d.remove(), 1300);
+  return d;
+}
 function floatAt(i, text, kind) {
   const [x, y] = board.tileCenterPx(i);
   const d = document.createElement('div');
@@ -727,6 +748,9 @@ function stockFx(f) {
   const A = (app.s || app.view).areas[f.a];
   const up = f.after >= f.before;
   if (f.after === f.before) return;
+  // エリアのマスに株価の矢印を順番に浮かべる。株価表の行も光らせる
+  A.tiles.forEach((i, k) => setTimeout(() => { const d = arrowAt(i, up); if (up && k % 2 === 0) sparkle(i, 4); }, k * 70));
+  const row = $(`#tab-stocks tr[data-a="${f.a}"]`); if (row) { row.classList.remove('flash-up', 'flash-down'); void row.offsetWidth; row.classList.add(up ? 'flash-up' : 'flash-down'); }
   (up ? sfx.stockUp : sfx.stockDown)();
   toast(`<span class="sw" style="background:${A.color}"></span>${esc(A.name)}の株価 ${f.before}万 → <b class="${up ? 'up' : 'down'}">${f.after}万</b>${f.why ? `（${esc(f.why)}）` : ''}`);
 }
@@ -746,11 +770,46 @@ function showEvent(f, ns) {
 }
 const EMOTES = ['ナイス！', 'やったー', 'うそでしょ…', 'おねがい！', 'ありがとう', 'ごめん', 'はやく〜', 'GG'];
 function showEmote(p, k) {
-  const card = $(`.pcard[data-p="${p}"]`);
-  if (!card || !EMOTES[k]) return;
-  const d = document.createElement('div'); d.className = 'emote'; d.textContent = EMOTES[k];
-  card.appendChild(d); setTimeout(() => d.remove(), 2500);
+  if (!EMOTES[k]) return;
+  bubble(p, EMOTES[k]);
 }
+function bubble(p, text, ms = 2600) {
+  const card = $(`.pcard[data-p="${p}"]`); if (!card) return;
+  card.querySelectorAll('.emote').forEach(e => e.remove());
+  const d = document.createElement('div'); d.className = 'emote'; d.textContent = text;
+  card.appendChild(d); setTimeout(() => d.remove(), ms);
+}
+// ---- チャット ----
+app.chat = [];
+function addChat(p, text) {
+  const s = app.view; if (!s || !s.players[p]) return;
+  app.chat.push({ p, text }); if (app.chat.length > 60) app.chat.shift();
+  renderChat();
+  bubble(p, text.length > 18 ? text.slice(0, 17) + '…' : text, 4000);
+  if (!$('#tab-chat').classList.contains('on') && p !== app.me) $('[data-tab="chat"]').classList.add('unread');
+  if (p !== app.me) sfx.click();
+}
+function renderChat() {
+  const s = app.view; if (!s) return;
+  const box = $('#chat-log');
+  box.innerHTML = app.chat.length ? app.chat.map(m => { const pl = s.players[m.p]; return `<div class="cmsg ${m.p === app.me ? 'me' : ''}" style="--c:${pl.color}"><b>${esc(pl.name)}</b><span>${esc(m.text)}</span></div>`; }).join('') : '<div class="pnote small">まだメッセージはありません</div>';
+  box.scrollTop = box.scrollHeight;
+}
+function sendChat(text) {
+  text = String(text || '').replace(/\s+/g, ' ').trim().slice(0, 60);
+  if (!text || app.me < 0) return;
+  const msg = { t: 'chat', p: app.me, text };
+  if (app.mode === 'guest') app.guest.send(msg); else if (app.host) app.host.broadcast(msg);
+  addChat(app.me, text);
+}
+$('#chat-form').onsubmit = e => { e.preventDefault(); sendChat($('#chat-in').value); $('#chat-in').value = ''; };
+$$('#chat-quick [data-q]').forEach(b => b.onclick = () => sendChat(b.dataset.q));
+// 待っている間に押しやすいスタンプ（オンラインのとき）
+function emoteBar() {
+  if (app.mode === 'solo' || app.me < 0) return '';
+  return `<div class="emote-bar">${EMOTES.map((t, k) => `<button class="eb" data-em="${k}">${t}</button>`).join('')}</div>`;
+}
+function wireEmoteBar(root) { root.querySelectorAll('.eb').forEach(b => b.onclick = () => { sendEmote(+b.dataset.em); b.classList.add('sent'); setTimeout(() => b.classList.remove('sent'), 600); }); }
 
 // ---------------- HUD / パネル ----------------
 const BASE_TITLE = document.title;
@@ -773,12 +832,14 @@ function renderAll(s) {
     const big = !!(P && !s.over && !app.autoplay && BIG.has(P.type) && mine);
     const watch = !!(P && !s.over && !mine && WATCH.has(P.type) && P.actor >= 0 && app._watchClosed !== P.id);
     $('#bigpop').hidden = !(big || watch);
+    $('#bigpop').classList.remove('peeking');
     $('#bigpop').classList.toggle('auc', !!(P && P.type === 'auction'));
     $('#bigpop').classList.toggle('watch', watch);
     $('#bigpop-box').innerHTML = '';
     if (big) {
       renderPanel($('#bigpop-box'), s, app.me, panelCtx);
-      $('#panel').innerHTML = `<div class="wait"><div class="wait-t">${{ auction: '競売に入札してください', event: 'イベントを選んでください', cardshop: 'カードショップで買い物中' }[P.type]}</div></div>`;
+      $('#panel').innerHTML = `<div class="wait"><div class="wait-t">画面中央で選んでください</div><button class="btn" id="bp-reopen">選択画面を開く</button></div>`;
+      $('#bp-reopen').onclick = () => $('#bigpop').classList.remove('peeking');
       wirePeek(P);
     } else {
       renderPanel($('#panel'), s, app.me, panelCtx);
@@ -790,6 +851,10 @@ function renderAll(s) {
     }
   }
   app._panelKey = key;
+  const wt = $('#panel .wait');
+  if (wt && !wt.querySelector('.emote-bar') && !$('#panel .wait #bp-reopen')) { wt.insertAdjacentHTML('beforeend', emoteBar()); wireEmoteBar(wt); }
+  const wb = $('#bigpop.watch #bigpop-box');
+  if (wb && !$('#bigpop').hidden && !wb.querySelector('.emote-bar')) { wb.insertAdjacentHTML('beforeend', emoteBar()); wireEmoteBar(wb); }
   setLocked(false);
   renderTabs(s);
   board.setCur(s.cur);
@@ -828,7 +893,7 @@ function renderTabs(s) {
     ${Object.keys(s.areas).map(a => {
       const A = s.areas[a], pr = E.stockPrice(s, a), lp = app.lastPrice[a] ?? pr;
       const d = pr - lp;
-      return `<tr><td><span class="sw" style="background:${A.color}"></span>${esc(A.name)}<div class="sc-own">${A.tiles.map(i => `<i class="dot" style="background:${s.sq[i].owner >= 0 ? s.players[s.sq[i].owner].color : '#ddd'}"></i>`).join('')}</div></td>
+      return `<tr data-a="${a}"><td><span class="sw" style="background:${A.color}"></span>${esc(A.name)}<div class="sc-own">${A.tiles.map(i => `<i class="dot" style="background:${s.sq[i].owner >= 0 ? s.players[s.sq[i].owner].color : '#ddd'}"></i>`).join('')}</div></td>
         <td class="num">${pr}万${d ? `<span class="${d > 0 ? 'up' : 'down'}">${d > 0 ? '▲' : '▼'}${Math.abs(d)}</span>` : ''}${spark(s, a, A.color)}</td>
         ${s.players.map((p, i) => `<td class="num ${i === me ? 'mine' : ''}">${p.shares[a] || ''}</td>`).join('')}</tr>`;
     }).join('')}</table><div class="pnote small">株価 = エリアの店価格の合計に比例。10株以上の売買で±7%。配当は1株4%・最大20%</div>`;
@@ -842,6 +907,7 @@ function renderTabs(s) {
   if (app._lpTurn !== s.turn) { app._lpTurn = s.turn; app._lpPrev = app._lpNow || app.lastPrice; app._lpNow = Object.fromEntries(Object.keys(s.areas).map(a => [a, E.stockPrice(s, a)])); app.lastPrice = app._lpPrev; }
 }
 $$('.tabs button').forEach(b => b.onclick = () => {
+  if (b.dataset.tab === 'chat') { b.classList.remove('unread'); setTimeout(() => { renderChat(); $('#chat-in').focus(); }, 0); }
   $$('.tabs button').forEach(x => x.classList.toggle('on', x === b));
   $$('.tabpane').forEach(x => x.classList.toggle('on', x.id === 'tab-' + b.dataset.tab));
 });
@@ -899,6 +965,7 @@ const panelCtx = {
   setPref(k, v) { prefs[k] = v; LS.set('prefs', prefs); },
   confirm: confirmBox,
   clearPick() { pickHandler = null; board.hilite([]); board.focus([]); board.svg.classList.remove('picking'); },
+  toast,
   focusArea(a, sel = null) { board.focus(a && app.view?.areas[a] ? app.view.areas[a].tiles : [], sel); },
   pickTiles(opts, onPick, onHover, arrows) {
     pickHandler = { opts, onPick, onHover };

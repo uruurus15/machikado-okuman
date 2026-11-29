@@ -112,6 +112,10 @@ export function botAction(s, pid) {
         if (has(p, 'bonus') && s.sq.some(o => o.owner === pid)) return { t: 'card', id: 'bonus' };
         if (has(p, 'bankx') && (miss.length === 0 || E.total(s, pid) >= s.target)) return { t: 'card', id: 'bankx' };
         if (has(p, 'free') && maxRentRisk(s, pid) >= Math.max(200, cash * 0.3)) return { t: 'card', id: 'free' };
+        if (has(p, 'auction2') && (cash < 300 || rng(s) < 0.15)) {
+          const mine = s.sq.filter(o => o.owner === pid).sort((a, b) => b.value - a.value)[0];
+          if (mine) return { t: 'card', id: 'auction2', i: mine.i };
+        }
         if (has(p, 'boostinv') && s.sq.some(o => o.owner === pid && E.investRoom(s, o.i) > 100) && cash > 600 && rng(s) < 0.4) return { t: 'card', id: 'boostinv' };
         if (has(p, 'triple') && rng(s) < 0.5) return { t: 'card', id: 'triple' };
         if (has(p, 'plus3') && rng(s) < 0.4) return { t: 'card', id: 'plus3' };
@@ -152,6 +156,9 @@ export function botAction(s, pid) {
       if (p.cpu === 'easy') return { t: 'no' };
       const o = s.sq[P.i];
       const own = E.ownedInArea(s, o.area, pid), n = E.areaSize(s, o.area);
+      // 3倍買い券があれば、エリアの半分以上になる店なら安く買う
+      if (P.cost3 && own + 1 >= Math.ceil(n / 2) && sp - P.cost3 > 200) return { t: 'yes3' };
+      if (P.can5 === false) return { t: 'no' };
       // 独占が完成するなら株を売ってでも買う。過半数になるなら余裕があれば買う
       if (own + 1 === n) return { t: sp - P.cost > 100 ? 'yes' : 'no' };
       const good = own + 1 >= Math.ceil(n * 0.6);
@@ -244,6 +251,15 @@ export function botAction(s, pid) {
       const o = s.sq[P.i];
       if (o.b !== 'conv' && E.ownedInArea(s, o.area, pid) >= 2 && cash > 2000) return { t: 'build', b: 'conv' };
       return { t: 'no' };
+    }
+    case 'react': {
+      // 払う側: 大きい支払いならお守り→値切り。受け取る側: のれんで2倍
+      if (P.side === 'pay') {
+        if (P.opts.includes('shield') && P.amt >= 150) return { t: 'react', id: 'shield' };
+        if (P.opts.includes('halfpay') && P.amt >= 100) return { t: 'react', id: 'halfpay' };
+        return { t: 'no' };
+      }
+      return P.amt >= 80 ? { t: 'react', id: P.opts[0] } : { t: 'no' };
     }
     case 'freeInvest': {
       let best = P.opts[0];

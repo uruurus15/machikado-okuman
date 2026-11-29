@@ -213,6 +213,52 @@ console.log('[warp / one-way]');
   ok(s.players[0].pos === W.warp || (s.pend && s.pend.type === 'dir'), `ワープを通り抜ける (pos ${s.players[0].pos} / 相方 ${W.warp})`);
 }
 
+// --- 1g. イベント限定の新カード（リアクション・3倍買い・倍額オークション・はね返し・融資） ---
+console.log('[reaction cards]');
+{
+  const setup = (cards0, cards1) => {
+    const s = E.newGame({ mapId: 'hidamari', seed: 51, players: [{ name: 'A' }, { name: 'B' }] });
+    const shop = s.sq.find(o => o.t === 'shop'); shop.owner = 1; shop.value = 400;
+    s.players[0].cards = cards0; s.players[1].cards = cards1; s.players[0].cash = 3000;
+    s.players[0].pos = shop.i; s.cur = 0; s.pend = { id: 930, type: 'dir', actor: 0, opts: [shop.i], left: 0 }; s.mv = { left: 0, total: 0 };
+    E.dispatch(s, 0, { t: 'dir', to: shop.i });
+    return { s, shop, rent: E.rentOf(s, shop.i, 0) };
+  };
+  let { s, rent } = setup(['halfpay'], []);
+  ok(s.pend && s.pend.type === 'react' && s.pend.actor === 0, '払う前に値切りチケットを使うか聞かれる');
+  let c0 = s.players[0].cash; E.dispatch(s, 0, { t: 'react', id: 'halfpay' });
+  ok(c0 - s.players[0].cash === Math.round(rent / 2), `値切りチケットで半額 (${c0 - s.players[0].cash} / ${rent})`);
+  ({ s, rent } = setup(['shield'], ['rentup']));
+  c0 = s.players[0].cash; E.dispatch(s, 0, { t: 'react', id: 'shield' });
+  ok(s.players[0].cash === c0 && !(s.pend && s.pend.type === 'react'), 'お守りで支払い0（0なら持ち主には聞かない）');
+  ({ s, rent } = setup([], ['rentup']));
+  ok(s.pend && s.pend.type === 'react' && s.pend.actor === 1, '持ち主に大繁盛ののれんを使うか聞かれる');
+  c0 = s.players[0].cash; E.dispatch(s, 1, { t: 'react', id: 'rentup' });
+  ok(c0 - s.players[0].cash === rent * 2, 'のれんで支払い2倍');
+  // 3倍買い券
+  let r3 = setup(['fivex3'], []);
+  ok(r3.s.pend && r3.s.pend.type === 'fivex' && r3.s.pend.cost3 === r3.shop.value * 3, '5倍買いの画面に3倍買いが出る');
+  c0 = r3.s.players[0].cash; E.dispatch(r3.s, 0, { t: 'yes3' });
+  ok(r3.shop.owner === 0 && c0 - r3.s.players[0].cash === r3.shop.value * 3 && !r3.s.players[0].cards.includes('fivex3'), '3倍の値段で買える');
+  // 倍額オークション券
+  const s2 = E.newGame({ mapId: 'hidamari', seed: 52, players: [{ name: 'A' }, { name: 'B' }] });
+  const mine = s2.sq.find(o => o.t === 'shop'); mine.owner = 0; s2.players[0].cards = ['auction2'];
+  ok(E.dispatch(s2, 0, { t: 'card', id: 'auction2', i: mine.i }).ok && s2.pend.type === 'auction' && s2.pend.min === mine.value * 2, '倍額オークション券で2倍から競売');
+  // はね返しミラー
+  const s3 = E.newGame({ mapId: 'hidamari', seed: 53, players: [{ name: 'A' }, { name: 'B' }] });
+  s3.players[0].cards = ['snail']; s3.players[1].cards = ['counter'];
+  E.dispatch(s3, 0, { t: 'card', id: 'snail', p: 1 });
+  ok(s3.players[0].snail && !s3.players[1].snail && !s3.players[1].cards.includes('counter'), 'はね返しミラーでのろのろ呪文がはね返る');
+  // 緊急融資カード
+  const s4 = E.newGame({ mapId: 'hidamari', seed: 54, players: [{ name: 'A' }, { name: 'B' }] });
+  const sh4 = s4.sq.find(o => o.t === 'shop'); sh4.owner = 1; sh4.value = 400;
+  const r4 = E.rentOf(s4, sh4.i, 0);
+  s4.players[0].cards = ['loan']; s4.players[0].cash = 10;
+  s4.players[0].pos = sh4.i; s4.cur = 0; s4.pend = { id: 920, type: 'dir', actor: 0, opts: [sh4.i], left: 0 }; s4.mv = { left: 0, total: 0 };
+  E.dispatch(s4, 0, { t: 'dir', to: sh4.i });
+  ok(s4.players[0].cash === 10 - r4 + RULES.loanAmt && !s4.players[0].cards.includes('loan'), `現金がマイナスになると緊急融資が自動で入る (${s4.players[0].cash})`);
+}
+
 // --- 2. 自動対戦 ---
 function play(mapId, seed, nPlayers = 4, opts = {}) {
   const s = E.newGame({ mapId, seed, players: Array.from({ length: nPlayers }, (_, i) => ({ name: 'B' + i, bot: true })) });

@@ -2,7 +2,7 @@
 // お金の単位は「万円」の整数で持つ（表示時に 億/万 に整形）。
 
 // 通信の互換性チェック用（ルールやデータを変えたら上げる）
-export const VERSION = '2026.11.30b';
+export const VERSION = '2026.11.30c';
 
 export const RULES = {
   diceMax: 6,
@@ -21,6 +21,7 @@ export const RULES = {
   salaryShopRate: 0.10,      // サラリー = 基本給 + 昇給額×レベル + 店価格合計の10%
   lotCost: 200,
   bidSeconds: 20,
+  loanAmt: 500,              // 緊急融資カード
   shopEvery: 5,              // カードショップの品ぞろえは5ラウンドごとに入れ替え
   shopSize: 4,               // 並ぶのは4種類（うち1つがセール）
   shopSale: 0.3,             // セールは3割引
@@ -84,6 +85,14 @@ export const CARDS = {
   uturn:  { name: 'Uターン標識', price: 100, shop: true,   desc: 'このターンは来た道も戻れる' },
   boostinv: { name: '増資ブースト', price: 300, shop: true, desc: 'このターンの増資は、払った額の1.5倍店価格が上がる' },
   triple: { name: 'トリプルダイス', price: 0, shop: false, rare: 400, desc: 'サイコロを3個振って進む（3〜18）' },
+  // イベント限定（手番以外にも使う・自動で働く）。react: pay=払う側 own=受け取る側 buy=5倍買いのとき auto=自動
+  auction2: { name: '倍額オークション券', price: 0, shop: false, desc: '自分の物件を、店価格の2倍から競売に出す（手番の最初に使う）' },
+  fivex3:  { name: '3倍買い券', price: 0, shop: false, react: 'buy', desc: '他人の店に止まったとき、5倍買いを3倍の値段で買える' },
+  halfpay: { name: '値切りチケット', price: 0, shop: false, react: 'pay', desc: '他人の物件で払うとき、その支払いを半額にする' },
+  shield:  { name: '厄よけのお守り', price: 0, shop: false, react: 'pay', desc: '他人の物件で払うとき、その支払いを0にする' },
+  rentup:  { name: '大繁盛ののれん', price: 0, shop: false, react: 'own', desc: '自分の物件で誰かが払うとき、その支払いを2倍にする' },
+  counter: { name: 'はね返しミラー', price: 0, shop: false, react: 'auto', desc: '休業令・のろのろ呪文をかけられたら、自動でかけた人にはね返す' },
+  loan:    { name: '緊急融資カード', price: 0, shop: false, react: 'auto', desc: '現金がマイナスになったら、自動で銀行から500万円' },
   pick:   { name: 'えらべるダイス', price: 0, shop: false, rare: 300, desc: '1〜6の好きな目で進む' },
   boom:   { name: '好景気チケット', price: 0, shop: false, rare: 350, desc: '好きなエリアの株価を10%上げる' },
   bonus:  { name: '売上倍増デー', price: 0, shop: false, rare: 300, desc: '次の自分の番まで、自分の店の買い物料が1.5倍' },
