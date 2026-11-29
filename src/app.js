@@ -254,7 +254,7 @@ function beginGameView(s) {
   document.documentElement.style.setProperty('--map-bg2', M.theme.bg2);
   $('#board-bg').style.backgroundImage = `url(assets/img/bg_${s.mapId}.webp)`;
   renderAll(app.view);
-  bgmStart();
+  bgmStart(s.mapId);
   $('#btn-emote').parentElement.hidden = app.mode === 'solo' || app.me < 0;
 }
 
@@ -1021,4 +1021,4 @@ document.addEventListener('keydown', e => {
   }
 })();
 // デバッグ用
-window.__ok = { app, E, board, botAction, render: () => renderAll(app.view), results: () => showResults(app.view), setFuzz(v) { app.fuzz = v; }, setAuto(v) { app.autoplay = v; if (app.mode === 'guest') pump(); else scheduleBots(); } };
+window.__ok = { app, E, board, botAction, audio, render: () => renderAll(app.view), results: () => showResults(app.view), setFuzz(v) { app.fuzz = v; }, setAuto(v) { app.autoplay = v; if (app.mode === 'guest') pump(); else scheduleBots(); } };
