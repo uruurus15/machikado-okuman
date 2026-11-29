@@ -19,6 +19,7 @@ export const IMG = {
   mark: m => `assets/img/m_${m}.webp`,
   area: (map, a) => `assets/img/a_${map}_${a}.webp`,
   card: id => `assets/img/c_${id}.webp`,
+  evg: g => `assets/img/ev${g}.webp`,
 };
 export const yen = E.yen;
 export const shortYen = n => {

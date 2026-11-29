@@ -43,6 +43,8 @@ def main():
             im.convert('RGB').resize((1100, 1100), Image.LANCZOS).save(OUT / f'{n}.webp', quality=78)
         elif n == 'cardback':
             im.convert('RGB').resize((300, 400), Image.LANCZOS).save(OUT / 'cardback.webp', quality=85)
+        elif n.startswith('ev'):
+            fit(cutout(im), 300).save(OUT / f'{n}.webp', quality=86)
         elif n.startswith('av'):
             fit(cutout(im), 300).save(OUT / f'{n}.webp', quality=88)
         else:

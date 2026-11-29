@@ -670,7 +670,7 @@ function showEvent(f, ns) {
     let done = false; const res = () => { if (!done) { done = true; res0(); } };
     const m = modal(`<div class="evshow ${good ? 'good' : 'bad'}">
       <div class="evs-no">No.${String(f.no).padStart(2, '0')} <small>${EVENT_GROUPS[Math.floor(f.no / 10)]}</small></div>
-      <div class="evs-t">${esc(ev.title)}</div>${ev.e.k === 'card' ? `<img class="evs-card" src="${IMG.card(ev.e.id)}">` : ''}<div class="evs-d">${esc(ev.text)}</div>
+      <div class="evs-t">${esc(ev.title)}</div>${ev.e.k === 'card' ? `<img class="evs-card" src="${IMG.card(ev.e.id)}">` : `<img class="evs-card" src="${IMG.evg(Math.floor(f.no / 10))}">`}<div class="evs-d">${esc(ev.text)}</div>
       <div class="evs-who">${esc(ns.players[f.p].name)}のイベント</div>
       <button class="btn primary" data-close>OK</button></div>`, { cls: 'ev', onClose: res });
     setTimeout(() => { if (app.curModal && !$('#modal').hidden && m.box.querySelector('.evshow')) m.close(); res(); }, (f.p === app.me ? 3200 : 2000) / spd());

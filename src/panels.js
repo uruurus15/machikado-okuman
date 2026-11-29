@@ -264,7 +264,7 @@ const PANELS = {
 
   event(root, s, me, P, ctx) {
     root.appendChild(h(`<div>${head('イベント！ カードを1枚選んでください', '番号の10の位でジャンルがわかります。中身は開けてのお楽しみ')}
-      <div class="evpick">${P.opts.map((no, k) => `<button class="evcard" data-k="${k}"><span class="ev-no">No.${Math.floor(no / 10)}<i>X</i></span><span class="ev-g">${EVENT_GROUPS[Math.floor(no / 10)]}</span></button>`).join('')}</div>
+      <div class="evpick">${P.opts.map((no, k) => `<button class="evcard" data-k="${k}"><img class="ev-img" src="${IMG.evg(Math.floor(no / 10))}" alt=""><span class="ev-no">No.${Math.floor(no / 10)}<i>X</i></span><span class="ev-g">${EVENT_GROUPS[Math.floor(no / 10)]}</span></button>`).join('')}</div>
       <div class="pnote small">どの番台も「良いこと7・悪いこと3」。9X は振れ幅が大きい！</div></div>`));
     root.querySelectorAll('[data-k]').forEach(b => b.addEventListener('click', () => { b.classList.add('chosen'); ctx.act({ t: 'event', k: +b.dataset.k }); }));
   },

@@ -112,6 +112,21 @@ ICONS = {
 for n, d in ICONS.items():
     add(n, ICON + 'The icon shows ' + d + '. ' + STYLE)
 
+EVG = [
+    ('ev0', 'a cozy neighborhood street scene with a lost wallet being returned, a bicycle and a community bulletin board'),
+    ('ev1', 'a piggy bank surrounded by banknotes, coins and a small savings book'),
+    ('ev2', 'a cheerful stock market board with rising and falling arrows and a little bull and bear figurine'),
+    ('ev3', 'a travel scene with a suitcase, a map, a taxi and a train ticket'),
+    ('ev4', 'a busy little shop counter with a long line of happy customers and a shop sign without writing'),
+    ('ev5', 'a festive Japanese seasonal scene with cherry blossoms, fireworks, autumn moon and snow all in one round vignette'),
+    ('ev6', 'a friendly neighborhood party with lanterns, food dishes and clinking cups'),
+    ('ev7', 'a weather vignette with sun, rainbow, clouds, rain and a small umbrella'),
+    ('ev8', 'a mystical lucky charm scene with a beckoning cat, a four leaf clover and a shooting star'),
+    ('ev9', 'a dramatic whirlwind of gold coins, lightning and a roller coaster arrow, very energetic'),
+]
+for n, d in EVG:
+    add(n, 'A round vignette illustration for an event card showing ' + d + ', centered, on a perfectly plain flat pure white background. ' + STYLE)
+
 add('cardback', 'A mysterious event card back design for a board game, vertical card with ornate golden frame, '
     'a glowing envelope with a star seal in the middle, deep purple and gold, sparkles. ' + STYLE, '3:4')
 add('trophy', ICON + 'The icon shows a big golden trophy cup overflowing with coins and confetti. ' + STYLE)
