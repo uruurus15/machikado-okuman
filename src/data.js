@@ -2,7 +2,7 @@
 // お金の単位は「万円」の整数で持つ（表示時に 億/万 に整形）。
 
 // 通信の互換性チェック用（ルールやデータを変えたら上げる）
-export const VERSION = '2026.11.29e';
+export const VERSION = '2026.11.29g';
 
 export const RULES = {
   diceMax: 6,
@@ -42,7 +42,7 @@ export const CAP_MULT = {
 
 // 基本の買い物料率（店価格が高いほど率が上がる）
 export function rentRate(value) {
-  return Math.min(0.5, 0.2 + value / 2500);
+  return Math.min(0.6, 0.25 + value / 1500);
 }
 
 // ---- 空き地に建てられる建物（いたストの空き地施設を参考にした独自版） ----
@@ -132,7 +132,7 @@ export const MAPS = [
     sub: '田の字に通りが交わる、こぢんまりした商店街',
     grid: M1,
     startCash: 1500,
-    target: 8000,
+    target: 7000,
     salaryBase: 400,
     salaryLevel: 200,
     theme: { bg1: '#ffe9c7', bg2: '#ffd3a0', road: '#f6e6cf', accent: '#ff8a3d' },
@@ -153,7 +153,7 @@ export const MAPS = [
     sub: '港をぐるりと囲む大通りと、中央マーケットを結ぶ4本の連絡橋',
     grid: M2,
     startCash: 2000,
-    target: 8000,
+    target: 7000,
     salaryBase: 600,
     salaryLevel: 300,
     theme: { bg1: '#cdeffd', bg2: '#8fd3f4', road: '#e9f4f8', accent: '#1e88c8' },
@@ -176,7 +176,7 @@ export const MAPS = [
     sub: '上は細かな路地、下は雪原をぐるりと回る大通りの温泉町',
     grid: M3,
     startCash: 1800,
-    target: 7500,
+    target: 6500,
     salaryBase: 600,
     salaryLevel: 300,
     theme: { bg1: '#e8f1fb', bg2: '#c4d8ee', road: '#f4f8fc', accent: '#d9534f' },

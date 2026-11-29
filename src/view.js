@@ -101,6 +101,12 @@ export class BoardView {
         const t = el('text', { x: TW / 2, y: 95, class: 'tile-rent' }, g);
         t.textContent = special ? bLabel(s, o) : shortYen(rent);
         el('rect', { width: TW, height: TW, rx: 16, fill: 'none', stroke: owner.color, 'stroke-width': 6 }, g);
+        // 増資で大きくなった店に★（元値の1.5倍/3倍/6倍）
+        const base = o.t === 'lot' ? (o.b === 'conv' ? 1000 : 0) : o.base;
+        if (base && E.isShopLike(o)) {
+          const k = o.value / base, n = k >= 6 ? 3 : k >= 3 ? 2 : k >= 1.5 ? 1 : 0;
+          if (n) { const t = el('text', { x: 6, y: 40, class: 'tile-star' }, g); t.textContent = '★'.repeat(n); }
+        }
         if (A.tiles.every(j => s.sq[j].owner === o.owner)) {
           const c = el('g', { transform: 'translate(78,-10)', class: 'crown' }, g);
           el('path', { d: 'M2 20 L0 4 L8 11 L14 0 L20 11 L28 4 L26 20 Z', fill: '#ffd23f', stroke: '#b7791f', 'stroke-width': 2.5, 'stroke-linejoin': 'round' }, c);

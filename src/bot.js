@@ -128,8 +128,10 @@ export function botAction(s, pid) {
     case 'fivex': {
       const o = s.sq[P.i];
       const own = E.ownedInArea(s, o.area, pid), n = E.areaSize(s, o.area);
+      // 独占が完成するなら株を売ってでも買う。過半数になるなら余裕があれば買う
+      if (own + 1 === n) return { t: sp - P.cost > 100 ? 'yes' : 'no' };
       const good = own + 1 >= Math.ceil(n * 0.6);
-      return { t: good && cash - P.cost > 600 ? 'yes' : 'no' };
+      return { t: good && sp - P.cost > 400 ? 'yes' : 'no' };
     }
     case 'stock': {
       if (p.style === 'pump') {
@@ -183,6 +185,8 @@ export function botAction(s, pid) {
     case 'auction': {
       const o = s.sq[P.i];
       const own = E.ownedInArea(s, o.area, pid);
+      const n = E.areaSize(s, o.area);
+      if (own + 1 === n && sp > P.min * 1.2) return { t: 'bid', amt: Math.min(sp, Math.round(P.min * (1.5 + 0.5 * rng(s)))) };
       if (own >= 1 && cash > P.min * 1.3 + 300) return { t: 'bid', amt: Math.round(P.min * (1 + 0.15 * rng(s))) };
       if (cash > P.min * 3) return { t: 'bid', amt: P.min };
       return { t: 'bid', amt: 0 };

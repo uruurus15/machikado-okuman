@@ -75,9 +75,12 @@ export function newGame({ mapId = 'hidamari', players, seed = Date.now() >>> 0, 
       closedLeft: 0, pick: null,
     })),
     cur: 0, turn: 0, round: 1, usedCard: false,
+    hist: [], stats: players.map(() => ({ rentPaid: 0, rentGot: 0, maxRent: 0, invest: 0, fivex: 0, salary: 0, events: 0 })),
     q: [], pend: null, fx: [], log: [], over: null, seq: 0,
   };
   for (const a in areas) for (const p of s.players) p.shares[a] = 0;
+  s.hist.push(s.players.map((p, i) => total(s, i)));
+  s.phist = [Object.fromEntries(Object.keys(areas).map(a => [a, stockPrice(s, a)]))];
   s.q.push({ k: 'turnStart' });
   run(s);
   return s;
@@ -213,7 +216,7 @@ const TASK = {
     const p = s.players[s.cur];
     s.usedCard = false;
     p.coupon = false; p.boost = false;
-    p.prev = -1; // 手番の最初はどの方向にも進める
+    // 来た道は戻れない（ワープ・呼び出し直後だけ自由）
     s.tradeLock = {}; // このターンに売買したエリアの向き（往復売買の防止）
     if (p.skip) {
       p.skip = false;
@@ -271,7 +274,7 @@ const TASK = {
     if (MARKS.every(m => p.marks[m.id])) {
       const amt = salary(s, pid);
       p.marks = {}; p.level++;
-      gain(s, pid, amt, 'サラリー');
+      gain(s, pid, amt, 'サラリー'); stat(s, pid, 'salary', amt);
       fx(s, { t: 'levelup', p: pid, level: p.level, amt });
       log(s, `${p.name}はレベル${p.level}に！サラリー${yen(amt)}`);
     }
@@ -309,7 +312,11 @@ const TASK = {
     s.mv = null;
     s.turn++;
     s.cur = (s.cur + 1) % s.players.length;
-    if (s.cur === 0) s.round++;
+    if (s.cur === 0) {
+      s.round++; (s.hist = s.hist || []).push(s.players.map((p, i) => total(s, i)));
+      (s.phist = s.phist || []).push(Object.fromEntries(Object.keys(s.areas).map(a => [a, stockPrice(s, a)])));
+      if (s.phist.length > 60) s.phist.shift();
+    }
     s.q.length = 0;
     s.q.push({ k: 'turnStart' });
   },
@@ -346,7 +353,9 @@ function giveMark(s, pid, m) {
   log(s, `${p.name}は${MARKS.find(x => x.id === m).name}のスタンプをゲット`);
 }
 
+function stat(s, pid, k, v) { if (s.stats && s.stats[pid]) s.stats[pid][k] += v; }
 function finish(s, reason, pid) {
+  (s.hist = s.hist || []).push(s.players.map((p, i) => total(s, i)));
   const r = rank(s);
   if (reason === 'target') {
     const k = r.findIndex(x => x.i === pid);
@@ -389,6 +398,8 @@ function landProperty(s, pid, i) {
     if (o.b === 'gate') o.fee += 10;
     if (r > 0) {
       pay(s, pid, o.owner, r, `${o.name}${isShopLike(o) ? 'でお買い物' : ''}`);
+      stat(s, pid, 'rentPaid', r); stat(s, o.owner, 'rentGot', r);
+      if (s.stats && r > s.stats[pid].maxRent) s.stats[pid].maxRent = r;
       log(s, `${p.name}は${owner.name}の${o.name}で${yen(r)}払った`);
       if (isShopLike(o)) dividends(s, o.area, r, pid);
     } else if (owner.closedLeft > 0) {
@@ -667,7 +678,7 @@ function handle(s, P, pid, p, a) {
       if (!(amt > 0) || amt > lim) return `増資できるのは${yen(lim)}までです`;
       done(s);
       const o = s.sq[a.i], before = stockPrice(s, o.area);
-      p.cash -= amt; o.value += amt;
+      p.cash -= amt; o.value += amt; stat(s, pid, 'invest', amt);
       fx(s, { t: 'invest', p: pid, i: a.i, amt });
       fx(s, { t: 'stock', a: o.area, before, after: stockPrice(s, o.area), why: '増資' });
       log(s, `${p.name}は${o.name}に${yen(amt)}増資`);
@@ -682,7 +693,7 @@ function handle(s, P, pid, p, a) {
         p.cash -= P.cost;
         s.players[prev].cash += o.value * RULES.fiveXToOwner;
         o.owner = pid;
-        fx(s, { t: 'fivex', p: pid, from: prev, i: P.i, amt: P.cost });
+        fx(s, { t: 'fivex', p: pid, from: prev, i: P.i, amt: P.cost }); stat(s, pid, 'fivex', 1);
         log(s, `${p.name}が${o.name}を5倍買い！（${yen(P.cost)}）`);
         front(s, { k: 'debt', p: pid });
       }

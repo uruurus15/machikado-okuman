@@ -6,7 +6,7 @@ import { botAction, pendingActors, chooseDir } from './bot.js';
 import { BoardView, IMG, yen, shortYen, wait, mix } from './view.js';
 import { renderPanel, tileName } from './panels.js';
 import { sfx, audio, bgmStart } from './audio.js';
-import { Host, Guest, makeCode, netConfig, saveNetConfig, hasTurn, testTurn } from './net.js';
+import { Host, Guest, makeCode, netConfig, saveNetConfig, hasTurn, testTurn, probeTurn } from './net.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -106,7 +106,13 @@ function netSettings() {
     <label class="frm">アプリ名 <input id="nc-app" value="${esc(c.meteredApp || '')}"></label>
     <label class="frm">APIキー <input id="nc-key" value="${esc(c.meteredKey || '')}"></label>
     <p class="small" id="nc-st">状態: ${hasTurn() ? 'TURN 設定あり（確認中…）' : 'STUN のみ'}</p>
-    <div class="pbtns"><button class="btn primary" id="nc-save">保存して確認</button><button class="btn" data-close>閉じる</button></div></div>`);
+    <div class="pbtns"><button class="btn primary" id="nc-save">保存して確認</button><button class="btn" id="nc-probe">TURN接続テスト</button><button class="btn" data-close>閉じる</button></div>
+    <p class="small">「TURN接続テスト」は、TURNサーバー経由だけで通信路を作れるかを実際に試します（約6秒）。成功すれば、家が違う友だちともつながります。</p></div>`);
+  $('#nc-probe').onclick = async () => {
+    const st = $('#nc-st'); st.textContent = 'TURN接続テスト中…（約6秒）';
+    const r = await probeTurn();
+    if ($('#nc-st')) $('#nc-st').innerHTML = r.ok ? `<b class="good">TURN接続テスト成功（中継候補 ${r.n}件）</b>` : `<b class="warn">TURN接続テスト失敗: ${esc(r.err)}</b>`;
+  };
   const check = async () => {
     const r = await testTurn();
     const st = $('#nc-st'); if (!st) return;
@@ -153,6 +159,7 @@ async function startHost(code = makeCode(), restore = null) {
 }
 function renderLobby() {
   const L = app.lobby;
+  if (!app._tutShown) { app._tutShown = true; setTimeout(() => showTutorial(false), 300); }
   const isHost = app.mode !== 'guest';
   $('#seats').innerHTML = L.seats.map((st, i) => {
     const col = COLORS[i];
@@ -728,7 +735,7 @@ function renderTabs(s) {
       const A = s.areas[a], pr = E.stockPrice(s, a), lp = app.lastPrice[a] ?? pr;
       const d = pr - lp;
       return `<tr><td><span class="sw" style="background:${A.color}"></span>${esc(A.name)}<div class="sc-own">${A.tiles.map(i => `<i class="dot" style="background:${s.sq[i].owner >= 0 ? s.players[s.sq[i].owner].color : '#ddd'}"></i>`).join('')}</div></td>
-        <td class="num">${pr}万${d ? `<span class="${d > 0 ? 'up' : 'down'}">${d > 0 ? '▲' : '▼'}${Math.abs(d)}</span>` : ''}</td>
+        <td class="num">${pr}万${d ? `<span class="${d > 0 ? 'up' : 'down'}">${d > 0 ? '▲' : '▼'}${Math.abs(d)}</span>` : ''}${spark(s, a, A.color)}</td>
         ${s.players.map((p, i) => `<td class="num ${i === me ? 'mine' : ''}">${p.shares[a] || ''}</td>`).join('')}</tr>`;
     }).join('')}</table><div class="pnote small">株価 = エリアの店価格の合計に比例。10株以上の売買で±7%。配当は1株4%・最大20%</div>`;
   // ログ
@@ -745,6 +752,13 @@ $$('.tabs button').forEach(b => b.onclick = () => {
   $$('.tabpane').forEach(x => x.classList.toggle('on', x.id === 'tab-' + b.dataset.tab));
 });
 
+function spark(s, a, col) {
+  const H = (s.phist || []).map(r => r[a]).filter(v => v != null).concat([E.stockPrice(s, a)]);
+  if (H.length < 3) return '';
+  const max = Math.max(...H), min = Math.min(...H), W = 56, Ht = 16;
+  const pts = H.map((v, k) => `${(W * k / (H.length - 1)).toFixed(1)},${(Ht - 2 - (Ht - 4) * (v - min) / (max - min || 1)).toFixed(1)}`).join(' ');
+  return `<svg class="spark" viewBox="0 0 ${W} ${Ht}"><polyline points="${pts}" fill="none" stroke="${col}" stroke-width="2" stroke-linejoin="round"/></svg>`;
+}
 function playerInfo(pid) {
   const s = app.view; const p = s.players[pid];
   const props = s.sq.filter(o => o.owner === pid);
@@ -857,6 +871,38 @@ function tileInfo(i) {
 }
 
 // ---------------- 結果 ----------------
+// 総資産の推移グラフ（ラウンドごと）
+function historyChart(s) {
+  const H = s.hist || [];
+  if (H.length < 2) return '';
+  const W = 440, Ht = 170, L = 46, R = 10, T = 10, B = 22;
+  const all = H.flat().concat([s.target, 0]);
+  const max = Math.max(...all), min = Math.min(...all);
+  const x = k => L + (W - L - R) * k / (H.length - 1);
+  const y = v => T + (Ht - T - B) * (1 - (v - min) / (max - min || 1));
+  const grid = [0, s.target / 2, s.target].map(v => `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" class="ch-grid${v === s.target ? ' tgt' : ''}"/><text x="${L - 4}" y="${y(v) + 4}" class="ch-yl">${shortYen(Math.round(v))}</text>`).join('');
+  const lines = s.players.map((p, i) => {
+    const pts = H.map((row, k) => `${x(k).toFixed(1)},${y(row[i]).toFixed(1)}`).join(' ');
+    const last = H[H.length - 1][i];
+    return `<polyline points="${pts}" fill="none" stroke="${p.color}" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+      <circle cx="${x(H.length - 1)}" cy="${y(last)}" r="5" fill="${p.color}" stroke="#fff" stroke-width="2"/>`;
+  }).join('');
+  return `<div class="chart"><div class="ch-t">総資産の推移 <small>点線は目標金額</small></div>
+    <svg viewBox="0 0 ${W} ${Ht}" class="ch">${grid}${lines}<text x="${L}" y="${Ht - 4}" class="ch-xl">1R</text><text x="${W - R}" y="${Ht - 4}" class="ch-xl" text-anchor="end">${H.length - 1}R</text></svg></div>`;
+}
+// 表彰
+function awards(s) {
+  const st = s.stats; if (!st) return '';
+  const best = (k) => { let b = -1, v = 0; st.forEach((x, i) => { if (x[k] > v) { v = x[k]; b = i; } }); return b >= 0 ? { i: b, v } : null; };
+  const A = [
+    ['rentGot', '大家さん賞', v => `買い物料を ${yen(v)} 受け取った`],
+    ['invest', '投資家賞', v => `合計 ${yen(v)} 増資した`],
+    ['maxRent', '痛恨の一撃賞', v => `一度に ${yen(v)} 払った`],
+    ['rentPaid', '太っ腹賞', v => `買い物料を ${yen(v)} 払った`],
+    ['fivex', '買収王', v => `5倍買い ${v}回`],
+  ].map(([k, n, f]) => { const b = best(k); return b ? { n, p: s.players[b.i], t: f(b.v) } : null; }).filter(Boolean).slice(0, 4);
+  return `<div class="awards">${A.map(a => `<div class="aw" style="--c:${a.p.color}"><img src="${IMG.av(a.p.avatar)}"><div><b>${a.n}</b><span>${esc(a.p.name)}：${a.t}</span></div></div>`).join('')}</div>`;
+}
 function showResults(s) {
   clearLater(app.botTimer);
   if (app.mode === 'host') LS.del('hostsave');
@@ -867,8 +913,9 @@ function showResults(s) {
   setTimeout(() => {
     modal(`<div class="result"><img class="trophy" src="assets/img/trophy.webp"><h2>ゲーム終了</h2><p>${why}</p>
       <div class="rlist">${s.over.ranking.map((r, k) => { const p = s.players[r.i]; return `<div class="rrow r${k + 1}" style="--c:${p.color}"><b class="rr-n">${k + 1}位</b><img src="${IMG.av(p.avatar)}"><span class="rr-name">${esc(p.name)}${k === 0 && s.over.reason === 'target' ? '<span class="goal-badge">目標達成</span>' : ''}${s.over.reason === 'bankrupt' && r.i === s.over.p ? '<span class="goal-badge bad">破産</span>' : ''}</span><b class="rr-t">${yen(r.total)}</b></div>`; }).join('')}</div>
+      ${historyChart(s)}${awards(s)}
       <div class="small">${s.round}ラウンド ・ ${s.turn}ターン</div>
-      <div class="pbtns">${app.mode !== 'guest' ? '<button class="btn primary" id="rs-again">もう一度（ロビーへ）</button>' : ''}<button class="btn" id="rs-title">タイトルへ</button></div></div>`, { sticky: true, cls: 'res' });
+      <div class="pbtns">${app.mode !== 'guest' ? '<button class="btn primary" id="rs-again">もう一度（ロビーへ）</button>' : ''}<button class="btn" id="rs-title">タイトルへ</button></div></div>`, { sticky: true, cls: 'res wide' });
     $('#rs-title').onclick = () => { $('#modal').hidden = true; leaveToTitle(); };
     const ag = $('#rs-again');
     if (ag) ag.onclick = () => {
@@ -880,11 +927,32 @@ function showResults(s) {
   }, 900 / spd());
 }
 
+// ---------------- 初回の案内 ----------------
+const TUTORIAL = [
+  { img: 'assets/img/c_double.webp', t: 'サイコロで進もう', d: 'サイコロの目だけ進みます。分かれ道では好きな方向を選べます。ボタンにマウスを乗せると、止まれるマスが青く光ります。' },
+  { img: 'assets/img/m_sun.webp', t: 'スタンプを集めて銀行へ', d: '太陽・月・星・花の4つのチェックポイントを通ってから銀行に着くと、サラリーがもらえてレベルアップ。' },
+  { img: 'assets/img/a_hidamari_a.webp', t: 'お店を買って増資しよう', d: '同じエリアのお店をたくさん持つほど買い物料が跳ね上がります。そのエリアの株を買ってから増資すると、株価も上がって大もうけ！' },
+  { img: 'assets/img/trophy.webp', t: '目標金額で銀行にゴール', d: '総資産が目標金額に届いた状態で銀行に着いたら勝ち。だれかの総資産がマイナスになったら、その時点で順位が決まります。' },
+];
+function showTutorial(force) {
+  if (!force && LS.get('tutorialDone', false)) return;
+  let k = 0;
+  const draw = () => {
+    const T = TUTORIAL[k];
+    const m = modal(`<div class="tut"><img src="${T.img}"><div class="tut-n">${k + 1} / ${TUTORIAL.length}</div><h3>${T.t}</h3><p>${T.d}</p>
+      <div class="tut-dots">${TUTORIAL.map((_, j) => `<i class="${j === k ? 'on' : ''}"></i>`).join('')}</div>
+      <div class="pbtns"><button class="btn" id="tut-skip">とばす</button><button class="btn primary" id="tut-next">${k < TUTORIAL.length - 1 ? 'つぎへ' : 'はじめる！'}</button></div></div>`);
+    $('#tut-skip').onclick = () => { LS.set('tutorialDone', true); m.close(); };
+    $('#tut-next').onclick = () => { if (++k >= TUTORIAL.length) { LS.set('tutorialDone', true); m.close(); } else draw(); };
+  };
+  draw();
+}
+
 // ---------------- ルール説明 ----------------
 function showRules() {
   modal(`<div class="rules"><h2>あそびかた</h2>
   <ol>
-  <li><b>サイコロで進む</b>：分かれ道では好きな方へ。手番の最初はどの方向にも進めます。</li>
+  <li><b>サイコロで進む</b>：分かれ道では好きな方へ。来た道は戻れません（ワープ直後だけ自由）。</li>
   <li><b>スタンプを集めて銀行へ</b>：太陽・月・星・花の4つのチェックポイントを通って銀行に着くと、サラリー（基本給＋レベル給＋持ち店価格の10%）がもらえてレベルアップ。</li>
   <li><b>お店を買う</b>：空いている店に止まると買えます。同じエリアの店をたくさん持つほど、買い物料と増資の上限がどんどん上がります。</li>
   <li><b>買い物料</b>：他人の店に止まると、持ち主に買い物料を払います。そのエリアの株を持っている人には配当（1株4%・最大20%）が銀行から出ます。</li>

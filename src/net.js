@@ -40,6 +40,25 @@ export async function testTurn(c = netConfig()) {
     return { ok: true, n: list.length };
   } catch (e) { return { ok: false, err: 'アプリ名が違うか、通信できません' }; }
 }
+// TURN 経由だけで通信路の候補（relay候補）が作れるかを実際に試す
+export async function probeTurn() {
+  const c = netConfig();
+  if (!c.meteredApp || !c.meteredKey) return { ok: false, err: '未設定' };
+  let list;
+  try {
+    const r = await fetch(`https://${c.meteredApp}.metered.live/api/v1/turn/credentials?apiKey=${encodeURIComponent(c.meteredKey)}`);
+    if (!r.ok) return { ok: false, err: 'HTTP ' + r.status };
+    list = await r.json();
+  } catch { return { ok: false, err: 'アプリ名が違うか、通信できません' }; }
+  const pc = new RTCPeerConnection({ iceServers: list, iceTransportPolicy: 'relay' });
+  pc.createDataChannel('probe');
+  const relays = [];
+  pc.onicecandidate = e => { if (e.candidate && / typ relay/.test(e.candidate.candidate)) relays.push(e.candidate.candidate); };
+  await pc.setLocalDescription(await pc.createOffer());
+  await new Promise(r => setTimeout(r, 6000));
+  pc.close();
+  return relays.length ? { ok: true, n: relays.length } : { ok: false, err: 'TURNサーバーに接続できません（キー・ネットワークを確認）' };
+}
 export function hasTurn() { const c = netConfig(); return !!(c.meteredApp && c.meteredKey); }
 
 export function makeCode() {
