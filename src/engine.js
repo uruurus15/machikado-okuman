@@ -16,7 +16,7 @@ const ri = (s, n) => Math.floor(rnd(s) * n);
 const CH = { '#': 'bank', '?': 'event', '$': 'cardshop', '%': 'stockshop', '!': 'lucky' };
 const MARK_BY_DIGIT = { '1': 'sun', '2': 'moon', '3': 'star', '4': 'flower' };
 
-export function buildMap(mapId) {
+export function buildMap(mapId, allLots = false) {
   const M = MAPS.find(m => m.id === mapId);
   if (!M) throw new Error('unknown map ' + mapId);
   const sq = [];
@@ -47,12 +47,19 @@ export function buildMap(mapId) {
     let k = 0;
     for (const i of tiles) {
       const o = sq[i];
-      if (o.t === 'shop') {
+      if (o.t === 'shop' && allLots) {
+        const [, v] = names[k++];
+        o.t = 'lot'; o.land = v; o.name = '空き地'; o.base = 0; o.value = 0; o.b = null;
+      } else if (o.t === 'shop') {
         const [nm, v] = names[k++];
         o.name = nm; o.base = v; o.value = v;
       } else { o.name = '空き地'; o.base = 0; o.value = 0; o.b = null; }
     }
     if (k !== names.length) throw new Error(`area ${a}: ${names.length} names for ${k} shops`);
+    if (allLots) { // 元からの空き地はエリアの平均価格
+      const avg = Math.round(names.reduce((t, n) => t + n[1], 0) / names.length);
+      for (const i of tiles) if (sq[i].t === 'lot' && !sq[i].land) sq[i].land = avg;
+    }
     areas[a] = { name: def.name, color: def.color, tiles, rate: 1 };
   }
   return { M, sq, adj, areas };
@@ -61,11 +68,11 @@ export function buildMap(mapId) {
 // ---------------- 新規ゲーム ----------------
 const COLORS = ['#ff5a5f', '#3a86ff', '#2ec27e', '#ffb703'];
 
-export function newGame({ mapId = 'hidamari', players, seed = Date.now() >>> 0, target }) {
-  const { M, sq, adj, areas } = buildMap(mapId);
+export function newGame({ mapId = 'hidamari', players, seed = Date.now() >>> 0, target, allLots = false }) {
+  const { M, sq, adj, areas } = buildMap(mapId, allLots);
   const bank = sq.findIndex(o => o.t === 'bank');
   const s = {
-    v: 1, mapId, seed, rs: seed >>> 0,
+    v: 1, mapId, seed, rs: seed >>> 0, allLots,
     target: target || M.target,
     sq, adj, areas, bank,
     players: players.map((p, i) => ({
@@ -113,6 +120,11 @@ export function cardPrice(s, id) {
   return s.shop && s.shop.sale === id ? Math.round(base * (1 - RULES.shopSale) / 10) * 10 : base;
 }
 
+// ---------------- 建物の価格（全部空き地モードはコンビニの値段が場所で変わる） ----------------
+export function convCost(o) { return o.land ? Math.round(o.land * RULES.allLotsConv / 10) * 10 : BUILDINGS.conv.cost; }
+export function buildCost(o, b) { return b === 'conv' ? convCost(o) : BUILDINGS[b].cost; }
+export function rebuildCost(s, i, b) { const o = s.sq[i]; return Math.max(0, buildCost(o, b) - o.value); }
+
 // ---------------- 計算 ----------------
 export function areaSize(s, a) { return s.areas[a].tiles.length; }
 export function ownedInArea(s, a, pid) { return s.areas[a].tiles.filter(i => s.sq[i].owner === pid).length; }
@@ -154,11 +166,16 @@ export function salary(s, pid) {
 }
 export function maxValue(s, i) {
   const o = s.sq[i];
-  const base = o.t === 'lot' ? BUILDINGS.conv.cost : o.base;
+  const base = o.t === 'lot' ? convCost(o) : o.base;
   const n = areaSize(s, o.area), c = Math.max(1, ownedInArea(s, o.area, o.owner));
   return Math.round(base * (1 + CAP_MULT[n][c - 1]));
 }
 export function investRoom(s, i) { return Math.max(0, maxValue(s, i) - s.sq[i].value); }
+// 1回に払える増資額（増資ブースト中は上がる額が1.5倍なので、払える額は余地÷1.5まで）
+export function investLimit(s, pid, i) {
+  const room = s.players[pid].boostInv ? Math.floor(investRoom(s, i) / RULES.boostInv) : investRoom(s, i);
+  return Math.max(0, Math.min(RULES.investMaxOnce, room, spendPower(s, pid)));
+}
 // 増資できる自分の店（どのエリアでも可）
 export function investOpts(s, pid) { return s.sq.filter(o => o.owner === pid && isShopLike(o) && investRoom(s, o.i) > 0).map(o => o.i); }
 
@@ -184,6 +201,7 @@ export function rentOf(s, i, payer = -1) {
   }
   if (owner.boost) r *= 1.5;
   if (payer >= 0 && s.players[payer].coupon) r *= 0.5;
+  if (payer >= 0 && s.players[payer].free) r = 0;
   return Math.round(r);
 }
 
@@ -245,7 +263,8 @@ const TASK = {
   turnStart(s) {
     const p = s.players[s.cur];
     s.usedCard = false;
-    p.coupon = false; p.boost = false;
+    p.coupon = false; p.boost = false; p.free = false; p.plus = 0; p.boostInv = false;
+    s.rebuilt = false;
     // 来た道は戻れない（ワープ・呼び出し直後だけ自由）
     s.tradeLock = {}; // このターンに売買したエリアの向き（往復売買の防止）
     if (p.skip) {
@@ -262,12 +281,14 @@ const TASK = {
     else if (t.mode === 'double') dice = [1 + ri(s, 6), 1 + ri(s, 6)];
     else if (t.mode === 'slow') dice = [1 + ri(s, 3)];
     else if (t.mode === 'high') dice = [4 + ri(s, 3)];
+    else if (t.mode === 'triple') dice = [1 + ri(s, 6), 1 + ri(s, 6), 1 + ri(s, 6)];
     else if (p.snail) dice = [1 + ri(s, 2)];
     else dice = [1 + ri(s, RULES.diceMax)];
     p.snail = false;
-    const n = dice.reduce((a, b) => a + b, 0);
-    fx(s, { t: 'dice', p: s.cur, dice });
-    log(s, `${p.name}のサイコロ: ${dice.join('+')}${dice.length > 1 ? '=' + n : ''}`);
+    const plus = p.plus || 0; p.plus = 0;
+    const n = dice.reduce((a, b) => a + b, 0) + plus;
+    fx(s, { t: 'dice', p: s.cur, dice, plus });
+    log(s, `${p.name}のサイコロ: ${dice.join('+')}${plus ? '+' + plus : ''}${dice.length > 1 || plus ? '=' + n : ''}`);
     s.mv = { left: n, total: n };
     front(s, { k: 'step' });
   },
@@ -413,7 +434,6 @@ function landProperty(s, pid, i) {
     if (o.t === 'shop' || o.b === 'conv') {
       const opts = investOpts(s, pid);
       if (opts.length && spendPower(s, pid) > 0) ask(s, { type: 'invest', actor: pid, opts, here: i });
-      if (o.b === 'conv') offerRebuild(s, pid, i);
       return;
     }
     ownLotAbility(s, pid, i);
@@ -421,7 +441,10 @@ function landProperty(s, pid, i) {
   }
   // 他人の物件
   const owner = s.players[o.owner];
-  if (o.t === 'lot' && o.b === 'realty') {
+  if (p.free) {
+    fx(s, { t: 'msg', text: 'フリーパスで支払いなし！' });
+    log(s, `${p.name}はフリーパスで${o.name}を素通り`);
+  } else if (o.t === 'lot' && o.b === 'realty') {
     p.closedLeft = 2;
     fx(s, { t: 'msg', text: `${p.name}の店が休業に` });
     log(s, `${p.name}は不動産屋に止まり、自分の店が休業に`);
@@ -459,8 +482,7 @@ function ownLotAbility(s, pid, i) {
       return;
     case 'gate': {
       const opts = investOpts(s, pid);
-      if (opts.length && spendPower(s, pid) > 0) ask(s, { type: 'invest', actor: pid, opts, rebuild: i });
-      else offerRebuild(s, pid, i);
+      if (opts.length && spendPower(s, pid) > 0) ask(s, { type: 'invest', actor: pid, opts });
       return;
     }
     case 'live':
@@ -472,19 +494,12 @@ function ownLotAbility(s, pid, i) {
       break;
     }
   }
-  offerRebuild(s, pid, i);
-}
-
-function offerRebuild(s, pid, i) {
-  // 改築の提案は軽い確認（UIでは小さく表示）
-  if (s.pend) return;
-  ask(s, { type: 'rebuild', actor: pid, i });
 }
 
 function setBuilding(s, i, b) {
   const o = s.sq[i];
   o.b = b; o.name = BUILDINGS[b].name;
-  o.value = BUILDINGS[b].cost; o.fee = 10; o.rank = 0;
+  o.value = buildCost(o, b); o.fee = 10; o.rank = 0;
 }
 
 // ---------------- 競売 ----------------
@@ -626,7 +641,7 @@ function applyEvent(s, pid, no) {
     case 'closeMine': p.closedLeft = 2; fx(s, { t: 'msg', text: `${p.name}の店が休業` }); break;
     case 'shopDown': {
       const mine = s.sq.filter(o => o.owner === pid && isShopLike(o)).sort((a, b) => b.value - a.value);
-      if (mine.length) { const o = mine[0]; const base = o.t === 'lot' ? BUILDINGS.conv.cost : o.base; o.value = Math.max(base, Math.round(o.value * (1 - e.r))); fx(s, { t: 'value', i: o.i }); }
+      if (mine.length) { const o = mine[0]; const base = o.t === 'lot' ? convCost(o) : o.base; o.value = Math.max(base, Math.round(o.value * (1 - e.r))); fx(s, { t: 'value', i: o.i }); }
       break;
     }
     default: throw new Error('unknown event kind ' + e.k);
@@ -669,6 +684,22 @@ function handle(s, P, pid, p, a) {
     case 'pre':
       if (a.t === 'roll') { done(s); front(s, { k: 'roll', mode: a.mode, fixed: a.fixed }); return; }
       if (a.t === 'card') return useCard(s, pid, a);
+      if (a.t === 'rebuild') {
+        const o = s.sq[a.i];
+        if (!o || o.owner !== pid || o.t !== 'lot' || !o.b) return '自分の空き地の建物を選んでください';
+        if (s.rebuilt) return '改築は1ターンに1回までです';
+        if (!BUILDINGS[a.b] || a.b === o.b) return '別の建物を選んでください';
+        const cost = rebuildCost(s, a.i, a.b);
+        if (spendPower(s, pid) < cost) return 'お金が足りません';
+        done(s); s.rebuilt = true;
+        const before = stockPrice(s, o.area);
+        p.cash -= cost; setBuilding(s, a.i, a.b);
+        fx(s, { t: 'buy', p: pid, i: a.i, amt: cost });
+        fx(s, { t: 'stock', a: o.area, before, after: stockPrice(s, o.area), why: '改築' });
+        log(s, `${p.name}は${BUILDINGS[a.b].name}に改築（${yen(cost)}）`);
+        front(s, { k: 'debt', p: pid }, { k: 'reask' });
+        return;
+      }
       if (a.t === 'auction') {
         const o = s.sq[a.i];
         if (!o || o.owner !== pid) return '自分の物件を選んでください';
@@ -693,7 +724,7 @@ function handle(s, P, pid, p, a) {
     case 'build': {
       if (a.t === 'no') { done(s); return; }
       if (a.t !== 'build' || !BUILDINGS[a.b]) return '建物を選んでください';
-      const cost = BUILDINGS[a.b].cost;
+      const cost = buildCost(s.sq[P.i], a.b);
       if (spendPower(s, pid) < cost) return 'お金が足りません';
       done(s);
       p.cash -= cost; s.sq[P.i].owner = pid; setBuilding(s, P.i, a.b);
@@ -703,15 +734,16 @@ function handle(s, P, pid, p, a) {
       return;
     }
     case 'invest': {
-      if (a.t === 'no') { done(s); if (P.rebuild != null) offerRebuild(s, pid, P.rebuild); return; }
+      if (a.t === 'no') { done(s); return; }
       if (a.t !== 'invest' || !P.opts.includes(a.i)) return '増資する店を選んでください';
       const amt = Math.floor(a.amt);
-      const lim = Math.min(RULES.investMaxOnce, investRoom(s, a.i), spendPower(s, pid));
+      const lim = investLimit(s, pid, a.i);
       if (!(amt > 0) || amt > lim) return `増資できるのは${yen(lim)}までです`;
       done(s);
       const o = s.sq[a.i], before = stockPrice(s, o.area);
-      p.cash -= amt; o.value += amt; stat(s, pid, 'invest', amt);
-      fx(s, { t: 'invest', p: pid, i: a.i, amt });
+      const up = p.boostInv ? Math.min(investRoom(s, a.i), Math.round(amt * RULES.boostInv)) : amt;
+      p.cash -= amt; o.value += up; stat(s, pid, 'invest', amt);
+      fx(s, { t: 'invest', p: pid, i: a.i, amt: up, paid: amt });
       fx(s, { t: 'stock', a: o.area, before, after: stockPrice(s, o.area), why: '増資' });
       log(s, `${p.name}は${o.name}に${yen(amt)}増資`);
       front(s, { k: 'debt', p: pid });
@@ -776,7 +808,7 @@ function handle(s, P, pid, p, a) {
       return;
     }
     case 'warp':
-      if (a.t === 'no') { done(s); offerRebuild(s, pid, P.from); return; }
+      if (a.t === 'no') { done(s); return; }
       if (a.t !== 'pick' || !s.sq[a.i] || (s.sq[a.i].t === 'lot' && s.sq[a.i].b === 'heli')) return 'そこには飛べません';
       done(s); warpTo(s, pid, a.i); return;
     case 'warpPick':
@@ -789,10 +821,10 @@ function handle(s, P, pid, p, a) {
         fx(s, { t: 'invest', p: pid, i: P.i, amt: 100 });
         log(s, `${p.name}のライブハウスがランク${o.rank}に`);
         front(s, { k: 'debt', p: pid });
-      } else offerRebuild(s, pid, P.i);
+      }
       return;
     case 'realty': {
-      if (a.t === 'no') { done(s); offerRebuild(s, pid, P.rebuild); return; }
+      if (a.t === 'no') { done(s); return; }
       if (a.t !== 'pick' || !P.opts.includes(a.i)) return '物件を選んでください';
       const o = s.sq[a.i];
       done(s);
@@ -809,7 +841,7 @@ function handle(s, P, pid, p, a) {
       if (a.t !== 'build' || !BUILDINGS[a.b]) return '建物を選んでください';
       const o = s.sq[P.i];
       if (a.b === o.b) return 'すでにその建物です';
-      const cost = Math.max(0, BUILDINGS[a.b].cost - o.value);
+      const cost = rebuildCost(s, P.i, a.b);
       if (spendPower(s, pid) < cost) return 'お金が足りません';
       done(s);
       const before = stockPrice(s, o.area);
@@ -870,7 +902,7 @@ function useCard(s, pid, a) {
   log(s, `${p.name}は「${CARDS[id].name}」を使った`);
   const reask = () => { s.pend = { ...s.pend, id: ++s.seq }; };
   switch (id) {
-    case 'double': case 'slow': case 'high':
+    case 'double': case 'slow': case 'high': case 'triple':
       s.pend = null; front(s, { k: 'roll', mode: id }); return;
     case 'pick': {
       const v = Math.max(1, Math.min(6, Math.floor(a.v || 0)));
@@ -879,6 +911,10 @@ function useCard(s, pid, a) {
     }
     case 'bankx': s.pend = null; warpTo(s, pid, s.bank); return;
     case 'coupon': p.coupon = true; reask(); return;
+    case 'free': p.free = true; reask(); return;
+    case 'plus3': p.plus = 3; reask(); return;
+    case 'uturn': p.prev = -1; reask(); return;
+    case 'boostinv': p.boostInv = true; reask(); return;
     case 'bonus': p.boost = true; reask(); return;
     case 'boom': case 'crash':
       if (!s.areas[a.a]) { p.cards.splice(k, 0, id); s.usedCard = false; return 'エリアを選んでください'; }

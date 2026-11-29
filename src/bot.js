@@ -96,6 +96,11 @@ export function botAction(s, pid) {
         const mine = s.sq.filter(o => o.owner === pid).sort((a, b) => a.value - b.value);
         if (mine.length && rng(s) < 0.3) return { t: 'auction', i: mine[0].i };
       }
+      // 改築（1ターン1回）: 2軒以上持つエリアの空き地はコンビニにして独占の買い物料を狙う
+      if (!s.rebuilt && p.cpu !== 'easy') {
+        const lot = s.sq.find(o => o.owner === pid && o.t === 'lot' && o.b && o.b !== 'conv' && E.ownedInArea(s, o.area, pid) >= 2 && E.rebuildCost(s, o.i, 'conv') + 400 + reserve <= cash);
+        if (lot) return { t: 'rebuild', i: lot.i, b: 'conv' };
+      }
       if (!s.usedCard) {
         const miss = MARKS.filter(m => !p.marks[m.id]);
         if (has(p, 'wild') && miss.length === 1) return { t: 'card', id: 'wild', m: miss[0].id };
@@ -106,6 +111,11 @@ export function botAction(s, pid) {
         if (has(p, 'boom')) return { t: 'card', id: 'boom', a: bestShareArea(s, pid) };
         if (has(p, 'bonus') && s.sq.some(o => o.owner === pid)) return { t: 'card', id: 'bonus' };
         if (has(p, 'bankx') && (miss.length === 0 || E.total(s, pid) >= s.target)) return { t: 'card', id: 'bankx' };
+        if (has(p, 'free') && maxRentRisk(s, pid) >= Math.max(200, cash * 0.3)) return { t: 'card', id: 'free' };
+        if (has(p, 'boostinv') && s.sq.some(o => o.owner === pid && E.investRoom(s, o.i) > 100) && cash > 600 && rng(s) < 0.4) return { t: 'card', id: 'boostinv' };
+        if (has(p, 'triple') && rng(s) < 0.5) return { t: 'card', id: 'triple' };
+        if (has(p, 'plus3') && rng(s) < 0.4) return { t: 'card', id: 'plus3' };
+        if (has(p, 'uturn') && rng(s) < 0.2) return { t: 'card', id: 'uturn' };
         if (has(p, 'double') && rng(s) < 0.5) return { t: 'card', id: 'double' };
         if (has(p, 'high') && rng(s) < 0.4) return { t: 'card', id: 'high' };
         if (has(p, 'coupon') && rng(s) < 0.4) return { t: 'card', id: 'coupon' };
@@ -121,7 +131,8 @@ export function botAction(s, pid) {
     case 'build': {
       const o = s.sq[P.i];
       const own = E.ownedInArea(s, o.area, pid);
-      if (own >= 1 && cash >= 1300) return { t: 'build', b: 'conv' };
+      const cc = E.convCost(o);
+      if ((own >= 1 || s.allLots) && cash >= cc + 300) return { t: 'build', b: 'conv' };
       if (cash < 200) return { t: 'no' };
       const pool = ['shrine', 'shrine', 'heli', 'gate', 'live', 'izaka', 'realty'];
       return { t: 'build', b: pool[Math.floor(rng(s) * pool.length)] };
@@ -133,7 +144,8 @@ export function botAction(s, pid) {
       for (const i of P.opts) { const o = s.sq[i]; const v = (insiderStyle || hard ? p.shares[o.area] * 2000 : 0) + E.ownedInArea(s, o.area, pid) * 1000 + E.investRoom(s, i); if (v > bv) { bv = v; best = i; } }
       const bo = s.sq[best];
       const insider = p.shares[bo.area] >= 10 || E.ownedInArea(s, bo.area, pid) >= 2;
-      const amt = insiderStyle ? Math.min(RULES.investMaxOnce, E.investRoom(s, best), sp) : Math.min(RULES.investMaxOnce, E.investRoom(s, best), cash - (insider || hard ? 50 : 150) - reserve);
+      const lim = E.investLimit(s, pid, best);
+      const amt = insiderStyle ? lim : Math.min(lim, cash - (insider || hard ? 50 : 150) - reserve);
       return amt > 0 ? { t: 'invest', i: best, amt } : { t: 'no' };
     }
     case 'fivex': {
@@ -182,7 +194,7 @@ export function botAction(s, pid) {
     }
     case 'cardshop': {
       if (p.cards.length < RULES.maxCards && cash > 900) {
-        const want = ['double', 'wild', 'high', 'coupon', 'pick', 'boom', 'bonus'];
+        const want = ['double', 'wild', 'high', 'coupon', 'pick', 'boom', 'bonus', 'free', 'plus3', 'triple', 'boostinv'];
         const opts = E.shopCards(s).filter(id => want.includes(id) && E.cardPrice(s, id) < cash - 600);
         if (opts.length) return { t: 'cardBuy', id: opts[Math.floor(rng(s) * opts.length)] };
       }

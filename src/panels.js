@@ -48,6 +48,23 @@ export function renderPanel(root, s, me, ctx) {
   else root.appendChild(h(`<div>未対応: ${P.type}</div>`));
 }
 
+// 他人がイベント・カードショップで選んでいる様子（操作はできない）
+export function renderWatch(root, s, P) {
+  const who = s.players[P.actor];
+  const av = `<img class="watch-av" src="${IMG.av(who.avatar)}" style="--c:${who.color}">`;
+  if (P.type === 'event') {
+    root.appendChild(h(`<div>${head(`${av}${esc(who.name)}がイベントを選んでいます`)}
+      <div class="evpick">${P.opts.map((no, k) => `<div class="evcard" data-wk="${k}"><img class="ev-img" src="${IMG.evg(Math.floor(no / 10))}" alt=""><span class="ev-no">No.${Math.floor(no / 10)}<i>X</i></span><span class="ev-g">${EVENT_GROUPS[Math.floor(no / 10)]}</span></div>`).join('')}</div>
+      <div class="pbtns"><button class="btn" data-close>閉じる</button></div></div>`));
+  } else {
+    const p = who;
+    root.appendChild(h(`<div>${head(`${av}${esc(who.name)}がカードショップで買い物中`, `所持 ${p.cards.length}/${RULES.maxCards}枚 ・ 現金 ${yen(p.cash)}`)}
+      <div class="cgrid">${E.shopCards(s).map((id, k) => { const c = CARDS[id], pr = E.cardPrice(s, id); return `<div class="ccard ${s.shop?.sale === id ? 'sale' : ''} ${c.rare ? 'rare' : ''}" data-wk="${k}">
+        ${s.shop?.sale === id ? '<span class="cc-tag">セール</span>' : c.rare ? '<span class="cc-tag r">めずらしい</span>' : ''}<img src="${IMG.card(id)}"><div class="cc-n">${c.name}</div><div class="cc-d">${c.desc}</div><div class="cc-p">${yen(pr)}</div></div>`; }).join('')}</div>
+      <div class="pbtns"><button class="btn" data-close>閉じる</button></div></div>`));
+  }
+}
+
 function head(title, sub = '') {
   return `<div class="ph"><div class="ph-t">${title}</div>${sub ? `<div class="ph-s">${sub}</div>` : ''}</div>`;
 }
@@ -92,6 +109,7 @@ const PANELS = {
     const cards = p.cards.map((id, k) => `<button class="hand-card ${s.usedCard ? 'off' : ''}" data-card="${id}" data-k="${k}" title="${esc(CARDS[id].desc)}">
       <img src="${IMG.card(id)}"><span>${esc(CARDS[id].name)}</span></button>`).join('');
     const props = s.sq.filter(o => o.owner === me).length;
+    const lots = s.sq.filter(o => o.owner === me && o.t === 'lot' && o.b).map(o => o.i);
     // 前の自分の番のあとに起きたこと（ログから）
     const LT = s.logTurn || [];
     const myLast = s.turn - s.players.length;
@@ -101,8 +119,9 @@ const PANELS = {
       ${head('あなたの番です', goal)}
       ${reach}
       <button class="btn huge primary" id="btn-roll">サイコロを振る<small>Space</small></button>
-      ${p.cards.length ? `<div class="hand">${cards}</div><div class="pnote small">${s.usedCard ? 'このターンはもうカードを使いました' : 'カードは1ターンに1枚使えます（クリックで使用）'}</div>` : '<div class="pnote small">カードはありません（最大3枚）</div>'}
+      ${p.cards.length ? `<div class="hand">${cards}</div><div class="pnote small">${s.usedCard ? 'このターンはもうカードを使いました' : 'クリックで使用（1ターン1枚）'}</div>` : ''}
       <div id="card-sub"></div>
+      ${lots.length && !s.rebuilt ? `<button class="linkbtn" id="btn-rebuild">空き地を改築する…</button>` : ''}
       ${props ? `<button class="linkbtn" id="btn-auc">自分の物件を競売に出す…</button>` : ''}
       ${recap}
     </div>`));
@@ -118,10 +137,28 @@ const PANELS = {
       sub.querySelectorAll('.chip').forEach(c => c.addEventListener('click', () => ctx.act({ t: 'card', id, ...JSON.parse(c.dataset.v) })));
       sub.querySelector('[data-cancel]').addEventListener('click', () => { sub.innerHTML = ''; });
     }));
+    const rb = root.querySelector('#btn-rebuild');
+    if (rb) rb.addEventListener('click', () => {
+      sub.innerHTML = '';
+      const pickLot = i => {
+        const o = s.sq[i], sp = E.spendPower(s, me);
+        sub.innerHTML = '';
+        sub.appendChild(h(`<div class="subpick"><div class="ph-s">「${esc(o.name)}」を何に改築する？</div>
+          <div class="bgrid small">${Object.keys(BUILDINGS).filter(id => id !== o.b).map(id => { const c = E.rebuildCost(s, i, id); return `
+            <button class="bcard" data-b="${id}" ${c > sp ? 'disabled' : ''} title="自分: ${esc(BUILDINGS[id].own)} / 他人: ${esc(BUILDINGS[id].other)}"><img src="${IMG.b(id)}"><div class="bc-n">${BUILDINGS[id].name}<span>${c ? yen(c) : '無料'}</span></div></button>`; }).join('')}</div>
+          <button class="linkbtn" data-cancel>やめる</button></div>`));
+        sub.querySelectorAll('[data-b]').forEach(b => b.addEventListener('click', () => ctx.act({ t: 'rebuild', i, b: b.dataset.b })));
+        sub.querySelector('[data-cancel]').addEventListener('click', () => { sub.innerHTML = ''; ctx.clearPick(); });
+      };
+      if (lots.length === 1) { pickLot(lots[0]); return; }
+      sub.appendChild(h(`<div class="subpick"><div class="ph-s">改築する建物をボードでクリック</div><button class="linkbtn" data-cancel>やめる</button></div>`));
+      sub.querySelector('[data-cancel]').addEventListener('click', () => { sub.innerHTML = ''; ctx.clearPick(); });
+      ctx.pickTiles(lots, pickLot);
+    });
     const auc = root.querySelector('#btn-auc');
     if (auc) auc.addEventListener('click', () => {
       sub.innerHTML = '';
-      sub.appendChild(h(`<div class="subpick"><div class="ph-s">競売に出す物件をボードでクリック。<br>銀行の手数料なし・入札がなければ銀行が店価格で買い取ります。</div><button class="linkbtn" data-cancel>やめる</button></div>`));
+      sub.appendChild(h(`<div class="subpick"><div class="ph-s">競売に出す物件をボードでクリック（手数料なし。入札がなければ銀行が店価格で買取）</div><button class="linkbtn" data-cancel>やめる</button></div>`));
       sub.querySelector('[data-cancel]').addEventListener('click', () => { sub.innerHTML = ''; ctx.clearPick(); });
       const opts = s.sq.filter(o => o.owner === me).map(o => o.i);
       ctx.pickTiles(opts, i => {
@@ -134,7 +171,7 @@ const PANELS = {
     const p = s.players[me];
     root.appendChild(h(`<div>${head(`進む道を選んでください`, `残り <b class="big-n">${P.left}</b> 歩`)}
       <div class="pbtns col">${P.opts.map(j => `<button class="btn" data-dir="${j}">${DIRS(s, p.pos, j)}：${esc(s.sq[j].name || tileName(s, j))}</button>`).join('')}</div>
-      <div class="pnote small">ボードの光っているマスのクリックや矢印キーでも選べます。<br>ボタンにマウスを乗せると止まれるマスが表示されます。</div></div>`));
+      <div class="pnote small">マウスを乗せると止まれるマスを表示</div></div>`));
     root.querySelectorAll('[data-dir]').forEach(b => {
       b.addEventListener('click', () => ctx.act({ t: 'dir', to: +b.dataset.dir }));
       b.addEventListener('mouseenter', () => ctx.previewDir(+b.dataset.dir));
@@ -158,10 +195,10 @@ const PANELS = {
     const sp = E.spendPower(s, me);
     const o = s.sq[P.i];
     root.appendChild(h(`<div>${head('空き地に何を建てる？', `${esc(s.areas[o.area].name)} ・ 使える額 ${yen(sp)}`)}
-      <div class="bgrid">${Object.entries(BUILDINGS).map(([id, b]) => `
-        <button class="bcard" data-b="${id}" ${b.cost > sp ? 'disabled' : ''}>
-          <img src="${IMG.b(id)}"><div class="bc-n">${b.name}<span>${yen(b.cost)}</span></div>
-          <div class="bc-d"><b>自分:</b>${b.own}<br><b>他人:</b>${b.other}</div></button>`).join('')}</div>
+      <div class="bgrid">${Object.entries(BUILDINGS).map(([id, b]) => { const c = E.buildCost(o, id); return `
+        <button class="bcard" data-b="${id}" ${c > sp ? 'disabled' : ''}>
+          <img src="${IMG.b(id)}"><div class="bc-n">${b.name}<span>${yen(c)}</span></div>
+          <div class="bc-d"><b>自分:</b>${b.own}<br><b>他人:</b>${b.other}</div></button>`; }).join('')}</div>
       ${btns(B({ t: 'no' }, '何も建てない'))}</div>`));
     root.querySelectorAll('[data-b]').forEach(b => b.addEventListener('click', () => ctx.act({ t: 'build', b: b.dataset.b })));
     wire(root, ctx);
@@ -172,7 +209,7 @@ const PANELS = {
     // 止まった店を先頭に、あとは増資の余地が大きい順
     const order = P.opts.slice().sort((a, b) => (b === P.here) - (a === P.here) || E.investRoom(s, b) - E.investRoom(s, a));
     let sel = order[0];
-    const box = h(`<div>${head('増資しますか？', '自分の店ならどれでも増資できます（ボードのマスでも選べます）')}
+    const box = h(`<div>${head('増資しますか？', '自分の店ならどれでもOK')}
       <div class="ilist">${order.map(i => { const o = s.sq[i]; return `<button class="irow" data-i="${i}" style="--ac:${s.areas[o.area].color}"><b>${esc(o.name)}${i === P.here ? ' <small class="here">止まった店</small>' : ''}</b><span>${yen(o.value)} / 上限 ${yen(E.maxValue(s, i))}</span></button>`; }).join('')}</div>
       <div class="islider"><input type="range" id="inv-r" min="0" step="10"><div class="inv-v"><b id="inv-v"></b></div></div>
       <div class="quick" id="inv-q"></div>
@@ -180,15 +217,17 @@ const PANELS = {
       ${btns('<button class="btn primary" id="inv-go">増資する</button>', B({ t: 'no' }, 'しない'))}</div>`);
     root.appendChild(box);
     const r = box.querySelector('#inv-r');
-    const lim = i => Math.min(RULES.investMaxOnce, E.investRoom(s, i), E.spendPower(s, me));
+    const lim = i => E.investLimit(s, me, i);
     const upd = () => {
       box.querySelectorAll('.irow').forEach(b => b.classList.toggle('on', +b.dataset.i === sel));
       const L = lim(sel); r.max = L; if (+r.value > L) r.value = L;
       const v = +r.value, o = s.sq[sel];
       box.querySelector('#inv-v').textContent = yen(v);
+      const up = p.boostInv ? Math.min(E.investRoom(s, sel), Math.round(v * RULES.boostInv)) : v;
       const rent0 = E.rentOf(s, sel), pr0 = E.stockPrice(s, o.area);
-      o.value += v; const rent1 = E.rentOf(s, sel), pr1 = E.stockPrice(s, o.area); o.value -= v;
-      box.querySelector('#inv-prev').innerHTML = `買い物料 ${yen(rent0)} → <b>${yen(rent1)}</b><br>株価 ${pr0}万 → <b>${pr1}万</b>（持ち株 ${p.shares[o.area]}株）${v > p.cash ? '<br><span class="warn">現金が足りない分は株を90%で売ります</span>' : ''}`;
+      o.value += up; const rent1 = E.rentOf(s, sel), pr1 = E.stockPrice(s, o.area); o.value -= up;
+      ctx.focusArea(o.area, sel);
+      box.querySelector('#inv-prev').innerHTML = `${p.boostInv && v ? `<span class="good">増資ブースト: 店価格 +${yen(up)}</span><br>` : ''}買い物料 ${yen(rent0)} → <b>${yen(rent1)}</b><br>株価 ${pr0}万 → <b>${pr1}万</b>（持ち株 ${p.shares[o.area]}株）${v > p.cash ? '<br><span class="warn">現金が足りない分は株を90%で売ります</span>' : ''}`;
       box.querySelector('#inv-go').disabled = !(v > 0);
     };
     box.querySelector('#inv-q').innerHTML = [0.25, 0.5, 1].map(f => `<button class="chip" data-f="${f}">${f === 1 ? '最大' : f * 100 + '%'}</button>`).join('');
@@ -203,7 +242,7 @@ const PANELS = {
 
   fivex(root, s, me, P, ctx) {
     const o = s.sq[P.i];
-    root.appendChild(h(`<div>${head('5倍買いしますか？', '店価格の5倍で、この店を奪い取れます')}
+    root.appendChild(h(`<div>${head('5倍買いしますか？')}
       ${shopCard(s, P.i, `<div class="sc-own">${areaOwners(s, o.area)}</div>`)}
       <div class="pnote">支払い <b>${yen(P.cost)}</b>（持ち主に${yen(o.value * 3)}、残りは銀行へ）</div>
       ${spendLine(s, me, P.cost)}
@@ -215,7 +254,7 @@ const PANELS = {
     const p = s.players[me];
     const where = P.where === 'bank' ? '銀行' : '株屋';
     let mode = 'buy', sel = null;
-    const box = h(`<div>${head(`${where}で株の売買`, '買いは1回1エリア99株まで ・ 売りは相場どおり')}
+    const box = h(`<div>${head(`${where}で株の売買`, '買いは1エリア99株まで')}
       <div class="seg" id="st-mode"><button data-m="buy" class="on">買う</button>${P.sell ? '<button data-m="sell">売る</button>' : ''}</div>
       <div class="stlist" id="st-list"></div>
       <div class="islider" id="st-sl" hidden><input type="range" id="st-r" min="1" step="1"><div class="inv-v"><b id="st-v"></b></div></div>
@@ -239,11 +278,16 @@ const PANELS = {
         return `<button class="strow ${sel === a ? 'on' : ''}" data-a="${a}" ${dis ? 'disabled' : ''} style="--ac:${A.color}">
           <span class="sw"></span><span class="st-n">${esc(A.name)}</span><span class="st-p">${pr}万</span><span class="st-h">${p.shares[a]}株</span><span class="sc-own">${areaOwners(s, a)}</span></button>`;
       }).join('');
-      box.querySelectorAll('.strow').forEach(b => b.addEventListener('click', () => { sel = b.dataset.a; upd(); }));
+      box.querySelectorAll('.strow').forEach(b => {
+        b.addEventListener('click', () => { sel = b.dataset.a; upd(); });
+        b.addEventListener('mouseenter', () => ctx.focusArea(b.dataset.a));
+        b.addEventListener('mouseleave', () => sel ? ctx.focusArea(sel) : ctx.focusArea(null));
+      });
     };
     const upd = () => {
       list();
       const sl = box.querySelector('#st-sl');
+      ctx.focusArea(sel);
       if (!sel) { sl.hidden = true; box.querySelector('#st-go').disabled = true; box.querySelector('#st-prev').innerHTML = P.bought && mode === 'buy' ? '今回はもう株を買いました' : 'エリアを選んでください'; return; }
       const n = maxN(sel); sl.hidden = false; r.max = Math.max(1, n); if (+r.value > n) r.value = n; if (+r.value < 1) r.value = Math.min(n, 10);
       const k = +r.value, pr = E.tradePrice(s, sel, k, mode);
@@ -272,9 +316,9 @@ const PANELS = {
   },
 
   event(root, s, me, P, ctx) {
-    root.appendChild(h(`<div>${head('イベント！ カードを1枚選んでください', '番号の10の位でジャンルがわかります。中身は開けてのお楽しみ')}
+    root.appendChild(h(`<div>${head('イベント！ 1枚選んでください', 'どの番台も良いこと7・悪いこと3')}
       <div class="evpick">${P.opts.map((no, k) => `<button class="evcard" data-k="${k}"><img class="ev-img" src="${IMG.evg(Math.floor(no / 10))}" alt=""><span class="ev-no">No.${Math.floor(no / 10)}<i>X</i></span><span class="ev-g">${EVENT_GROUPS[Math.floor(no / 10)]}</span></button>`).join('')}</div>
-      <div class="pnote small">どの番台も「良いこと7・悪いこと3」。9X は振れ幅が大きい！（1〜3キーでも選べます）</div></div>`));
+      <div class="pnote small">9X は振れ幅が大きい</div></div>`));
     root.querySelectorAll('[data-k]').forEach(b => b.addEventListener('click', () => { b.classList.add('chosen'); ctx.act({ t: 'event', k: +b.dataset.k }); }));
   },
 
@@ -303,7 +347,7 @@ const PANELS = {
     const o = s.sq[P.i];
     const sp = E.spendPower(s, me);
     const q = [1, 1.1, 1.25, 1.5].map(f => Math.round(P.min * f)).filter(v => v <= sp);
-    root.appendChild(h(`<div>${head(P.forced ? '強制競売！' : '競売！', '入札は1回だけ・他の人の金額は見えません')}
+    root.appendChild(h(`<div>${head(P.forced ? '強制競売！' : '競売！', '入札は1回だけ・金額は秘密')}
       ${shopCard(s, P.i, `<div class="sc-own">${areaOwners(s, o.area)}</div>`)}
       ${auctionInfo(s, P)}
       <div class="pnote">あなたが出せる額 ${yen(sp)}</div>
@@ -318,13 +362,13 @@ const PANELS = {
   },
 
   warp(root, s, me, P, ctx) {
-    root.appendChild(h(`<div>${head('ヘリポート：どこへ飛ぶ？', 'ボードのマスをクリック（飛んだ先のマスに止まります）')}${btns(B({ t: 'no' }, '飛ばない'))}</div>`));
+    root.appendChild(h(`<div>${head('ヘリポート：どこへ飛ぶ？', 'ボードのマスをクリック')}${btns(B({ t: 'no' }, '飛ばない'))}</div>`));
     wire(root, ctx);
     const opts = s.sq.filter(o => !(o.t === 'lot' && o.b === 'heli')).map(o => o.i);
     ctx.pickTiles(opts, i => ctx.act({ t: 'pick', i }));
   },
   warpPick(root, s, me, P, ctx) {
-    root.appendChild(h(`<div>${head('移動先を選んでください', 'ボードの光っているマスをクリック')}
+    root.appendChild(h(`<div>${head('移動先をボードで選んでください')}
       ${P.opts.length <= 6 ? `<div class="pbtns col">${P.opts.map(i => `<button class="btn" data-i="${i}">${esc(s.sq[i].name || tileName(s, i))}</button>`).join('')}</div>` : ''}</div>`));
     root.querySelectorAll('[data-i]').forEach(b => b.addEventListener('click', () => ctx.act({ t: 'pick', i: +b.dataset.i })));
     ctx.pickTiles(P.opts, i => ctx.act({ t: 'pick', i }));
@@ -336,7 +380,7 @@ const PANELS = {
     wire(root, ctx);
   },
   realty(root, s, me, P, ctx) {
-    root.appendChild(h(`<div>${head('不動産屋：空き物件を買えます', 'ボードの光っているマスをクリック（空き地なら建物を選べます）')}${spendLine(s, me, 0)}${btns(B({ t: 'no' }, '買わない'))}</div>`));
+    root.appendChild(h(`<div>${head('不動産屋：空き物件を買えます', 'ボードの光っているマスをクリック')}${spendLine(s, me, 0)}${btns(B({ t: 'no' }, '買わない'))}</div>`));
     wire(root, ctx);
     ctx.pickTiles(P.opts, i => ctx.act({ t: 'pick', i }));
   },
@@ -346,7 +390,7 @@ const PANELS = {
     root.appendChild(h(`<div>${head(`自分の${esc(o.name)}です`, '必要なら別の建物に改築できます')}
       ${btns(B({ t: 'no' }, 'そのまま（改築しない）', 'primary'))}
       <details class="rebuild"><summary>改築する…</summary>
-      <div class="bgrid small">${Object.entries(BUILDINGS).filter(([id]) => id !== o.b).map(([id, b]) => { const c = Math.max(0, b.cost - o.value); return `
+      <div class="bgrid small">${Object.entries(BUILDINGS).filter(([id]) => id !== o.b).map(([id, b]) => { const c = E.rebuildCost(s, P.i, id); return `
         <button class="bcard" data-b="${id}" ${c > sp ? 'disabled' : ''}><img src="${IMG.b(id)}"><div class="bc-n">${b.name}<span>${yen(c)}</span></div></button>`; }).join('')}</div></details></div>`));
     root.querySelectorAll('[data-b]').forEach(b => b.addEventListener('click', () => ctx.act({ t: 'build', b: b.dataset.b })));
     wire(root, ctx);

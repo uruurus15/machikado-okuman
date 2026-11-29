@@ -131,6 +131,58 @@ console.log('[feedback rules]');
   ok(E.dispatch(s4, s4.cur, { t: 'cardBuy', id: sale }).ok && c0 - s4.players[s4.cur].cash === E.cardPrice(s4, sale) && E.cardPrice(s4, sale) < (CARDS[sale].price || CARDS[sale].rare), 'セール品は割引価格で買える');
 }
 
+// --- 1e. 改築（手番前・1ターン1回）・新カード・全部空き地モード ---
+console.log('[rebuild / new cards / all lots]');
+{
+  const landAt = (s, i) => { s.players[0].pos = i; s.cur = 0; s.pend = { id: 960 + i, type: 'dir', actor: 0, opts: [i], left: 0 }; s.mv = { left: 0, total: 0 }; return E.dispatch(s, 0, { t: 'dir', to: i }); };
+  const s = E.newGame({ mapId: 'hidamari', seed: 21, players: [{ name: 'A' }, { name: 'B' }] });
+  const lot = s.sq.find(o => o.t === 'lot');
+  lot.owner = 0; lot.b = 'gate'; lot.name = '料金ゲート'; lot.value = 200; lot.fee = 10;
+  s.players[0].cash = 3000;
+  ok(E.dispatch(s, 0, { t: 'rebuild', i: lot.i, b: 'shrine' }).ok && lot.b === 'shrine', '手番前に改築できる');
+  ok(s.pend && s.pend.type === 'pre', '改築のあともサイコロ前に戻る');
+  ok(!E.dispatch(s, 0, { t: 'rebuild', i: lot.i, b: 'live' }).ok, '改築は1ターン1回まで');
+  // 自分の空き地に止まっても改築の確認は出ない
+  const s1 = E.newGame({ mapId: 'hidamari', seed: 22, players: [{ name: 'A' }, { name: 'B' }] });
+  const l1 = s1.sq.find(o => o.t === 'lot'); l1.owner = 0; l1.b = 'live'; l1.name = 'ライブハウス'; l1.value = 200; l1.rank = 3;
+  ok(landAt(s1, l1.i).ok && (!s1.pend || s1.pend.type !== 'rebuild'), '止まったときの改築確認は出ない');
+  // フリーパス: このターンは他人の物件で払わない
+  const s2 = E.newGame({ mapId: 'bayside', seed: 23, players: [{ name: 'A' }, { name: 'B' }] });
+  const shop = s2.sq.find(o => o.t === 'shop'); shop.owner = 1; shop.value = 1000;
+  s2.players[0].cards = ['free'];
+  ok(E.dispatch(s2, 0, { t: 'card', id: 'free' }).ok && s2.players[0].free, 'フリーパスを使える');
+  const c0 = s2.players[0].cash;
+  landAt(s2, shop.i);
+  ok(s2.players[0].cash === c0, `フリーパス中は買い物料を払わない (${c0} → ${s2.players[0].cash})`);
+  // ダッシュシューズ: 出目+3
+  const s3 = E.newGame({ mapId: 'onsen', seed: 24, players: [{ name: 'A' }, { name: 'B' }] });
+  s3.players[0].cards = ['plus3'];
+  ok(E.dispatch(s3, 0, { t: 'card', id: 'plus3' }).ok, 'ダッシュシューズを使える');
+  E.dispatch(s3, 0, { t: 'roll' });
+  ok(s3.log.some(l => /サイコロ: [1-6]\+3=([4-9])$/.test(l)), 'ダッシュシューズで出目+3');
+  // Uターン標識: 来た道にも進める
+  const s4 = E.newGame({ mapId: 'hidamari', seed: 25, players: [{ name: 'A' }, { name: 'B' }] });
+  s4.players[0].prev = s4.adj[s4.players[0].pos][0];
+  s4.players[0].cards = ['uturn'];
+  ok(E.dispatch(s4, 0, { t: 'card', id: 'uturn' }).ok && s4.players[0].prev === -1, 'Uターン標識で来た道も選べる');
+  // 増資ブースト: 払った額の1.5倍上がる
+  const s5 = E.newGame({ mapId: 'hidamari', seed: 26, players: [{ name: 'A' }, { name: 'B' }] });
+  const ar = Object.keys(s5.areas).find(a => s5.areas[a].tiles.filter(i => s5.sq[i].t === 'shop').length >= 3);
+  const mine = s5.areas[ar].tiles.filter(i => s5.sq[i].t === 'shop'); mine.forEach(i => { s5.sq[i].owner = 0; });
+  s5.players[0].cash = 5000; s5.players[0].cards = ['boostinv'];
+  ok(E.dispatch(s5, 0, { t: 'card', id: 'boostinv' }).ok, '増資ブーストを使える');
+  const tgt = s5.sq[mine[0]], v0 = tgt.value;
+  s5.pend = { id: 950, type: 'invest', actor: 0, opts: mine };
+  ok(E.dispatch(s5, 0, { t: 'invest', i: tgt.i, amt: 100 }).ok && tgt.value === v0 + 150, `増資ブーストで100払うと+150 (${v0} → ${tgt.value})`);
+  // 全部空き地モード
+  const s6 = E.newGame({ mapId: 'bayside', seed: 27, allLots: true, players: [{ name: 'A' }, { name: 'B' }] });
+  ok(s6.sq.every(o => o.t !== 'shop'), '全部空き地: お店がない');
+  const l6 = s6.sq.find(o => o.t === 'lot' && o.land);
+  ok(E.convCost(l6) === Math.round(l6.land * RULES.allLotsConv / 10) * 10 && E.buildCost(l6, 'gate') === 200, '全部空き地: コンビニは場所で値段が変わる');
+  ok(landAt(s6, l6.i).ok && s6.pend && s6.pend.type === 'build', '全部空き地: 止まると建てられる');
+  ok(E.dispatch(s6, 0, { t: 'build', b: 'conv' }).ok ? l6.value === E.convCost(l6) : s6.players[0].cash < E.convCost(l6), '全部空き地: コンビニの店価格は建設費');
+}
+
 // --- 2. 自動対戦 ---
 function play(mapId, seed, nPlayers = 4, opts = {}) {
   const s = E.newGame({ mapId, seed, players: Array.from({ length: nPlayers }, (_, i) => ({ name: 'B' + i, bot: true })) });

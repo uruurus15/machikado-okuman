@@ -2,7 +2,7 @@
 // お金の単位は「万円」の整数で持つ（表示時に 億/万 に整形）。
 
 // 通信の互換性チェック用（ルールやデータを変えたら上げる）
-export const VERSION = '2026.11.29q';
+export const VERSION = '2026.11.29s';
 
 export const RULES = {
   diceMax: 6,
@@ -24,6 +24,8 @@ export const RULES = {
   shopEvery: 5,              // カードショップの品ぞろえは5ラウンドごとに入れ替え
   shopSize: 4,               // 並ぶのは4種類（うち1つがセール）
   shopSale: 0.3,             // セールは3割引
+  boostInv: 1.5,             // 増資ブースト: 払った額の1.5倍だけ店価格が上がる
+  allLotsConv: 2.5,          // 全部空き地モード: コンビニの建設費 = 元の店価格 × 2.5
 };
 
 // エリアの店数ごとの 買い物料倍率 / 増資限度倍率 (所有数 1..n)
@@ -77,6 +79,11 @@ export const CARDS = {
   wild:   { name: 'ワイルドスタンプ', price: 400, shop: true, desc: '足りないスタンプを1つ好きに押す' },
   coupon: { name: 'お買い物クーポン', price: 180, shop: true, desc: '次の自分の番まで、払う買い物料が半額' },
   bankx:  { name: '銀行直行便', price: 600, shop: true,    desc: '銀行へワープ（到着扱い）' },
+  free:   { name: 'フリーパス', price: 300, shop: true,    desc: 'このターン、他人の物件で何も払わない' },
+  plus3:  { name: 'ダッシュシューズ', price: 150, shop: true, desc: 'このターンのサイコロの目に+3' },
+  uturn:  { name: 'Uターン標識', price: 100, shop: true,   desc: 'このターンは来た道も戻れる' },
+  boostinv: { name: '増資ブースト', price: 300, shop: true, desc: 'このターンの増資は、払った額の1.5倍店価格が上がる' },
+  triple: { name: 'トリプルダイス', price: 0, shop: false, rare: 400, desc: 'サイコロを3個振って進む（3〜18）' },
   pick:   { name: 'えらべるダイス', price: 0, shop: false, rare: 300, desc: '1〜6の好きな目で進む' },
   boom:   { name: '好景気チケット', price: 0, shop: false, rare: 350, desc: '好きなエリアの株価を10%上げる' },
   bonus:  { name: '売上倍増デー', price: 0, shop: false, rare: 300, desc: '次の自分の番まで、自分の店の買い物料が1.5倍' },

@@ -460,3 +460,36 @@ details.rebuild summary { cursor: pointer; color: var(--ink2); }
 .bn-cards img { width: 56px; height: 56px; object-fit: contain; }
 .bn-cards span.sale img { filter: drop-shadow(0 0 6px #ff6b6b); }
 .bn-cards b { display: block; color: #e03131; }
+
+/* タイトルのサイコロ（プログラムで描いた正しい目） */
+.title-dice { position: absolute; right: 6%; bottom: 7%; width: min(30vw, 420px); z-index: 1; pointer-events: none; animation: dicebob 3.2s ease-in-out infinite; filter: drop-shadow(0 10px 14px rgba(90, 50, 10, .25)); }
+@keyframes dicebob { 0%, 100% { transform: translateY(0) rotate(0); } 50% { transform: translateY(-10px) rotate(-1.5deg); } }
+@media (max-width: 700px) { .title-dice { width: 34vw; right: 3%; bottom: 3%; opacity: .9; } }
+
+/* 観戦ポップアップ */
+.bigpop.watch { background: rgba(40, 22, 60, .22); backdrop-filter: none; }
+.bigpop.watch .bigpop-box.panel { width: min(560px, 100%); }
+.watch-av { width: 34px; height: 34px; border-radius: 10px; object-fit: cover; object-position: 50% 5%; background: var(--c); vertical-align: -9px; margin-right: 8px; }
+.bigpop.watch .evcard, .bigpop.watch .ccard { cursor: default; transition: transform .2s, box-shadow .2s; }
+.bigpop.watch .evcard.peek { transform: translateY(-10px) scale(1.05); box-shadow: 0 0 0 4px #ffd166, 0 12px 24px rgba(0,0,0,.25); }
+.bigpop.watch .ccard.peek { border-color: #ffb703; box-shadow: 0 0 0 3px #ffd166; transform: translateY(-3px); }
+
+/* 株・増資で選んでいるエリアを強調 */
+.tiles.focusing .tile { transition: opacity .2s; opacity: .32; }
+.tiles.focusing .tile.focus { opacity: 1; filter: drop-shadow(0 0 8px #ffd166) drop-shadow(0 0 3px #ffb703); }
+.tiles.focusing .tile.fsel { filter: drop-shadow(0 0 10px #ff7a45) drop-shadow(0 0 4px #ff7a45); }
+
+/* 横長の画面では、プレイヤー一覧を盤面の左に縦に並べて盤面を大きく */
+@media (min-width: 1180px) and (min-aspect-ratio: 4/3) {
+  #scr-game.active { grid-template-columns: 178px minmax(0, 1fr) clamp(300px, 25vw, 380px); grid-template-rows: auto minmax(0, 1fr); grid-template-areas: "pl board right" "pl board side"; gap: 10px; padding: 10px; }
+  #scr-game .hud, #scr-game .game-main { display: contents; }
+  #scr-game .players { grid-area: pl; grid-template-columns: 1fr; align-content: start; gap: 10px; padding-top: 6px; }
+  #scr-game .hud-right { grid-area: right; justify-content: flex-end; flex-wrap: wrap; }
+  #scr-game .board-wrap { grid-area: board; }
+  #scr-game .side { grid-area: side; }
+  #scr-game .pcard { flex-direction: column; align-items: stretch; gap: 4px; padding: 6px 8px 8px; }
+  #scr-game .pc-av { width: 100%; height: 54px; }
+  #scr-game .pc-av img { height: 100%; object-fit: contain; }
+  #scr-game .pcard.cur { transform: translateX(3px); }
+  #scr-game .pcard.cur::before { content: '▶'; top: 22px; left: -15px; }
+}

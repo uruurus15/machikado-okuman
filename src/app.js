@@ -4,7 +4,7 @@ import { EVENTS, EVENT_GROUPS } from './events.js';
 import * as E from './engine.js';
 import { botAction, pendingActors, chooseDir } from './bot.js';
 import { BoardView, IMG, yen, shortYen, wait, mix } from './view.js';
-import { renderPanel, tileName } from './panels.js';
+import { renderPanel, renderWatch, tileName } from './panels.js';
 import { sfx, audio, bgmStart } from './audio.js';
 import { Host, Guest, makeCode, netConfig, saveNetConfig, hasTurn, testTurn, probeTurn } from './net.js';
 
@@ -180,12 +180,14 @@ function renderLobby() {
       ${isHost && i > 0 ? `<button class="chip" data-rm="${i}">${st.kind === 'cpu' ? 'はずす' : 'キック'}</button>` : ''}</div>`;
   }).join('');
   $('#maps').innerHTML = MAPS.map(M => `<button class="mapcard ${L.mapId === M.id ? 'on' : ''}" data-m="${M.id}" ${isHost ? '' : 'disabled'}>
-    <div class="mc-prev">${miniMap(M)}</div><div class="mc-n">${M.name}</div><div class="mc-s">${M.sub}</div>
+    <div class="mc-prev">${miniMap(M, L.mode === 'lots')}</div><div class="mc-n">${M.name}</div><div class="mc-s">${M.sub}</div>
     <div class="mc-t">目標 ${yen(M.target)} ・ 初期資金 ${yen(M.startCash)}</div></button>`).join('');
   $$('#speed-seg button').forEach(b => b.classList.toggle('on', b.dataset.v === app.speed));
   const M0 = MAPS.find(m => m.id === L.mapId), len = L.len || 1;
   $$('#len-seg button').forEach(b => { b.classList.toggle('on', +b.dataset.v === len); b.disabled = !isHost; });
   $$('#cpu-seg button').forEach(b => { b.classList.toggle('on', b.dataset.v === (L.cpu || 'normal')); b.disabled = !isHost; });
+  $$('#mode-seg button').forEach(b => { b.classList.toggle('on', b.dataset.v === (L.mode || 'normal')); b.disabled = !isHost; });
+  $('#mode-note').textContent = L.mode === 'lots' ? 'お店がなく、全マスが空き地から始まります' : '';
   $('#len-note').textContent = `目標 ${yen(Math.round(M0.target * len / 100) * 100)}`;
   $$('[data-cpu]').forEach(b => b.onclick = () => { L.seats[+b.dataset.cpu] = cpuSeat(+b.dataset.cpu); lobbyChanged(); });
   $$('[data-rm]').forEach(b => b.onclick = () => {
@@ -201,13 +203,13 @@ function renderLobby() {
   $('#btn-start').disabled = n < 2;
 }
 function lobbyChanged() { renderLobby(); if (app.host) app.host.broadcast({ t: 'lobby', lobby: app.lobby }); }
-function miniMap(M) {
+function miniMap(M, lots = false) {
   const W = M.grid[0].length, H = M.grid.length;
   let r = '';
   M.grid.forEach((row, y) => [...row].forEach((c, x) => {
     if (c === '.') return;
     let col = '#fff';
-    if (/[a-z]/.test(c)) col = M.areas[c].color; else if (/[A-Z]/.test(c)) col = mix(M.areas[c.toLowerCase()].color, '#ffffff', .5);
+    if (/[a-z]/.test(c)) col = lots ? mix(M.areas[c].color, '#ffffff', .5) : M.areas[c].color; else if (/[A-Z]/.test(c)) col = mix(M.areas[c.toLowerCase()].color, '#ffffff', .5);
     else if (c === '#') col = '#ffd166'; else if ('1234'.includes(c)) col = MARKS[+c - 1].color; else if (c === '?') col = '#c9b6ff';
     r += `<rect x="${x * 10}" y="${y * 10}" width="9" height="9" rx="2" fill="${col}"/>`;
   }));
@@ -226,6 +228,7 @@ $('#btn-copy').onclick = () => {
 $('#btn-start').onclick = () => startGame();
 $$('#len-seg button').forEach(b => b.onclick = () => { app.lobby.len = +b.dataset.v; LS.set('len', app.lobby.len); lobbyChanged(); });
 $$('#cpu-seg button').forEach(b => b.onclick = () => { app.lobby.cpu = b.dataset.v; LS.set('cpu', app.lobby.cpu); lobbyChanged(); });
+$$('#mode-seg button').forEach(b => b.onclick = () => { app.lobby.mode = b.dataset.v; LS.set('mode', app.lobby.mode); lobbyChanged(); });
 
 function leaveToTitle() {
   clearLater(app.botTimer); clearLater(app.aucTimer);
@@ -242,7 +245,7 @@ function startGame() {
   const seats = L.seats.map((st, i) => ({ ...st, seat: i })).filter(st => st.kind === 'human' || st.kind === 'cpu');
   const players = seats.map((st, k) => ({ name: st.name, avatar: st.avatar, color: COLORS[st.seat], bot: st.kind === 'cpu' }));
   const M0 = MAPS.find(m => m.id === L.mapId);
-  const s = E.newGame({ mapId: L.mapId, players, seed: (Math.random() * 2 ** 32) >>> 0, target: Math.round(M0.target * (L.len || 1) / 100) * 100 });
+  const s = E.newGame({ mapId: L.mapId, players, seed: (Math.random() * 2 ** 32) >>> 0, target: Math.round(M0.target * (L.len || 1) / 100) * 100, allLots: L.mode === 'lots' });
   s.seatTokens = seats.map(st => st.kind === 'human' ? st.token : null);
   // CPUの性格: 半分くらいは「株を買ってから増資」型
   const lv = L.cpu || 'normal';
@@ -298,7 +301,8 @@ function act(a) {
 function lockPanel() { setLocked(true); }
 function setLocked(on) { for (const el of [$('#panel'), $('#bigpop-box')]) el.classList.toggle('locked', on); }
 // 競売の入札・イベントの選択は画面中央の大きなポップアップで出す
-const BIG = new Set(['event', 'auction']);
+const BIG = new Set(['event', 'auction', 'cardshop']);
+const WATCH = new Set(['event', 'cardshop']); // 他人が選んでいる様子もポップアップで見せる
 const bigOpen = () => !$('#bigpop').hidden;
 const activePanel = () => bigOpen() ? $('#bigpop-box') : $('#panel');
 function doAct(pid, a) {
@@ -337,7 +341,17 @@ function scheduleBots() {
   const acts = pendingActors(s);
   const cpu = acts.find(isCpu);
   if (cpu != null) {
-    const d = ({ auction: 500, dir: 300, pre: 350, event: 700 }[s.pend.type] ?? 650) / spd();
+    const watchable = WATCH.has(s.pend.type);
+    const d = ({ auction: 500, dir: 300, pre: 350, event: 1500, cardshop: 1400 }[s.pend.type] ?? 650) / spd();
+    if (watchable) {
+      // 迷ってから選ぶ（観戦ポップアップで指が動いて見える）
+      const a0 = botAction(s, cpu), P0 = s.pend;
+      const k = P0.type === 'event' ? a0.k : a0.t === 'cardBuy' ? E.shopCards(s).indexOf(a0.id) : -1;
+      const first = Math.floor(Math.random() * (P0.type === 'event' ? 3 : E.shopCards(s).length));
+      const peek = kk => { if (app.s?.pend?.id !== P0.id || kk < 0) return; const m = { t: 'peek', p: cpu, k: kk, id: P0.id }; app.host?.broadcast(m); showPeek(cpu, kk, P0.id); };
+      later(() => peek(first), d * 0.3);
+      later(() => peek(k), d * 0.65);
+    }
     app.botTimer = later(() => {
       if (!app.s.pend) return;
       const a = botAction(app.s, cpu);
@@ -412,6 +426,7 @@ function onHostData(conn, d) {
     return;
   }
   if (d.t === 'emote') { app.host.broadcast(d); showEmote(d.p, d.k); return; }
+  if (d.t === 'peek') { app.host.broadcast(d); showPeek(d.p, d.k, d.id); return; }
   if (d.t === 'profile' && !app.s) {
     const st = app.lobby.seats.find(x => x.token === conn._token);
     if (st) { st.name = (d.name || st.name).slice(0, 8); st.avatar = d.avatar | 0; lobbyChanged(); }
@@ -473,6 +488,7 @@ function onGuestData(d) {
   if (d.t === 'kicked') { toast('ホストに外されました'); leaveToTitle(); return; }
   if (d.t === 'err') { toast(d.err); setLocked(false); return; }
   if (d.t === 'emote') { showEmote(d.p, d.k); return; }
+  if (d.t === 'peek') { if (d.p !== app.me) showPeek(d.p, d.k, d.id); return; }
   if (d.t === 'state') {
     const first = !app.s;
     app.s = d.s;
@@ -541,7 +557,7 @@ async function animate(fx, ns) {
   let curChanged = prev && (prev.cur !== ns.cur || prev.turn !== ns.turn);
   for (const f of fx) {
     switch (f.t) {
-      case 'dice': app.stepsLeft = f.dice.reduce((a, b) => a + b, 0); board.steps(f.p, app.stepsLeft); await rollDice(f.dice); break;
+      case 'dice': app.stepsLeft = f.dice.reduce((a, b) => a + b, 0) + (f.plus || 0); board.steps(f.p, app.stepsLeft); await rollDice(f.dice, f.plus); break;
       case 'step': sfx.step(); app.stepsLeft = Math.max(0, (app.stepsLeft || 1) - 1); board.steps(f.p, app.stepsLeft); await board.moveTo(f.p, f.to); break;
       case 'warp': await board.moveTo(f.p, f.to, true); break;
       case 'land': board.flash(f.i); await wait(150 / spd()); break;
@@ -551,7 +567,7 @@ async function animate(fx, ns) {
       case 'unmark': toast(`${esc(ns.players[f.p].name)}のスタンプが1つ消えた`); break;
       case 'levelup': sfx.levelup(); await banner(`<div class="bn-big">レベルアップ！</div><div>${esc(ns.players[f.p].name)} Lv.${f.level}　サラリー <b>${yen(f.amt)}</b></div>`, 1500, 'gold'); break;
       case 'buy': board.paintTile(ns, f.i); board.flash(f.i); sfx.buy(); floatAt(f.i, `${shortYen(f.amt)}で購入`, 'neutral'); moneyFx(f.p, -f.amt, '', true); await wait(500 / spd()); break;
-      case 'invest': board.paintTile(ns, f.i); board.flash(f.i); sfx.buy(); floatAt(f.i, `+${shortYen(f.amt)} 増資`, 'good'); if (!f.free) moneyFx(f.p, -f.amt, '', true); await wait(450 / spd()); break;
+      case 'invest': board.paintTile(ns, f.i); board.flash(f.i); sfx.buy(); floatAt(f.i, `+${shortYen(f.amt)} 増資`, 'good'); if (!f.free) moneyFx(f.p, -(f.paid ?? f.amt), '', true); await wait(450 / spd()); break;
       case 'fivex': board.paintTile(ns, f.i); sfx.auction(); await banner(`<div class="bn-big">5倍買い！</div><div>${esc(ns.players[f.p].name)}が「${esc(ns.sq[f.i].name)}」を${yen(f.amt)}で買い取った</div>`, 1500, 'red'); break;
       case 'auction': sfx.auction(); await banner(`<div class="bn-big">${f.forced ? '強制競売' : '競売'}</div><div>「${esc(ns.sq[f.i].name)}」</div>`, 1000); break;
       case 'sold': board.paintTile(ns, f.i); board.flash(f.i); sfx.buy();
@@ -635,7 +651,7 @@ function confetti() {
   }
   document.body.appendChild(layer); setTimeout(() => layer.remove(), 5000);
 }
-async function rollDice(dice) {
+async function rollDice(dice, plus = 0) {
   const layer = $('#dice');
   layer.innerHTML = dice.map(() => `<div class="die rolling"></div>`).join('');
   layer.classList.add('on');
@@ -648,7 +664,7 @@ async function rollDice(dice) {
   }
   faces.forEach((f, k) => { f.innerHTML = pips(dice[k]); f.classList.remove('rolling'); f.classList.add('land'); });
   sfx.diceStop();
-  if (dice.length > 1) layer.insertAdjacentHTML('beforeend', `<div class="die-sum">${dice.reduce((a, b) => a + b, 0)}</div>`);
+  if (dice.length > 1 || plus) layer.insertAdjacentHTML('beforeend', `<div class="die-sum">${plus ? `+${plus}=` : ''}${dice.reduce((a, b) => a + b, 0) + plus}</div>`);
   await wait(550 / spd());
   layer.classList.remove('on');
 }
@@ -730,16 +746,24 @@ function renderAll(s) {
   const P = s.pend;
   const key = P ? `${P.id}:${P.type}:${P.type === 'auction' ? (P.actors.includes(app.me) && !(app.me in P.bids)) : P.actor}` : 'none';
   if (!(P && P.type === 'auction' && key === app._panelKey)) {
-    const big = !!(P && !s.over && !app.autoplay && BIG.has(P.type) && pendingActors(s).includes(app.me));
-    $('#bigpop').hidden = !big;
+    const mine = !!(P && pendingActors(s).includes(app.me));
+    const big = !!(P && !s.over && !app.autoplay && BIG.has(P.type) && mine);
+    const watch = !!(P && !s.over && !mine && WATCH.has(P.type) && P.actor >= 0 && app._watchClosed !== P.id);
+    $('#bigpop').hidden = !(big || watch);
     $('#bigpop').classList.toggle('auc', !!(P && P.type === 'auction'));
+    $('#bigpop').classList.toggle('watch', watch);
+    $('#bigpop-box').innerHTML = '';
     if (big) {
-      $('#bigpop-box').innerHTML = '';
       renderPanel($('#bigpop-box'), s, app.me, panelCtx);
-      $('#panel').innerHTML = `<div class="wait"><div class="wait-t">${P.type === 'auction' ? '競売に入札してください' : 'イベントを選んでください'}</div></div>`;
+      $('#panel').innerHTML = `<div class="wait"><div class="wait-t">${{ auction: '競売に入札してください', event: 'イベントを選んでください', cardshop: 'カードショップで買い物中' }[P.type]}</div></div>`;
+      wirePeek(P);
     } else {
-      $('#bigpop-box').innerHTML = '';
       renderPanel($('#panel'), s, app.me, panelCtx);
+      if (watch) {
+        renderWatch($('#bigpop-box'), s, P);
+        $('#bigpop-box').querySelector('[data-close]')?.addEventListener('click', () => { app._watchClosed = P.id; $('#bigpop').hidden = true; });
+        if (app._peek && app._peek.id === P.id) showPeek(P.actor, app._peek.k);
+      }
     }
   }
   app._panelKey = key;
@@ -818,6 +842,26 @@ function playerInfo(pid) {
     <div class="pbtns"><button class="btn" data-close>閉じる</button></div></div>`);
   m.box.querySelectorAll('[data-em]').forEach(b => b.onclick = () => { sendEmote(+b.dataset.em); m.close(); });
 }
+// 選択中のカード（イベント・カードショップ）を他の人に見せる
+function sendPeek(k) {
+  const P = app.view?.pend; if (!P) return;
+  if (app._peekSent === P.id + ':' + k) return; app._peekSent = P.id + ':' + k;
+  const msg = { t: 'peek', p: app.me, k, id: P.id };
+  if (app.mode === 'guest') app.guest.send(msg); else if (app.host) app.host.broadcast(msg);
+}
+function wirePeek(P) {
+  if (!WATCH.has(P.type)) return;
+  $('#bigpop-box').querySelectorAll('.evcard, .ccard').forEach((b, k) => {
+    b.addEventListener('mouseenter', () => sendPeek(k));
+    b.addEventListener('focus', () => sendPeek(k));
+  });
+}
+function showPeek(p, k, id) {
+  if (id != null) app._peek = { id, k };
+  const box = $('#bigpop-box');
+  if ($('#bigpop').hidden || !$('#bigpop').classList.contains('watch')) return;
+  box.querySelectorAll('[data-wk]').forEach(c => c.classList.toggle('peek', +c.dataset.wk === k));
+}
 function sendEmote(k) {
   const msg = { t: 'emote', p: app.me, k };
   if (app.mode === 'guest') app.guest.send(msg); else if (app.host) { app.host.broadcast(msg); }
@@ -831,7 +875,8 @@ const panelCtx = {
   act, prefs,
   setPref(k, v) { prefs[k] = v; LS.set('prefs', prefs); },
   confirm: confirmBox,
-  clearPick() { pickHandler = null; board.hilite([]); board.svg.classList.remove('picking'); },
+  clearPick() { pickHandler = null; board.hilite([]); board.focus([]); board.svg.classList.remove('picking'); },
+  focusArea(a, sel = null) { board.focus(a && app.view?.areas[a] ? app.view.areas[a].tiles : [], sel); },
   pickTiles(opts, onPick, onHover, arrows) {
     pickHandler = { opts, onPick, onHover };
     board.svg.classList.add('picking');
@@ -894,7 +939,7 @@ function tileText(s, i) {
     const A = s.areas[o.area];
     const own = o.owner >= 0 ? s.players[o.owner] : null;
     let t = `<div class="tip-h" style="--ac:${A.color}">${esc(o.name)}<small>${esc(A.name)}</small></div>`;
-    if (o.t === 'lot' && !o.b) return t + `<div>空き地。止まると建物を建てられます（コンビニ ${yen(1000)}、ほか ${yen(200)}）</div>`;
+    if (o.t === 'lot' && !o.b) return t + `<div>空き地（コンビニ ${yen(E.convCost(o))}、ほか ${yen(200)}）</div>`;
     t += `<div>店価格 <b>${yen(o.value)}</b>${own ? ` ・ 持ち主 <b style="color:${own.color}">${esc(own.name)}</b>` : ''}</div>`;
     if (own) {
       if (E.isShopLike(o)) t += `<div>買い物料 <b>${yen(E.rentOf(s, i))}</b> ・ 増資上限 ${yen(E.maxValue(s, i))}</div><div>5倍買い ${yen(o.value * 5)}</div>`;
@@ -904,11 +949,11 @@ function tileText(s, i) {
     return t;
   }
   const D = {
-    bank: 'スタンプ4つで来るとサラリー＆レベルアップ。通過でも株が買え、止まると売買と好きな店への増資ができます。目標金額で到着すれば勝利！',
-    check: '通過するだけでスタンプを押せます。ぴったり止まるとイベントも起きます。',
-    event: '止まるとイベント。3枚から1枚選びます（10の位だけ見えます）。',
-    cardshop: '止まるとカードを買えます（最大3枚）。',
-    stockshop: '止まると株の売買ができます。',
+    bank: 'スタンプ4つで来るとサラリー。株の売買ができる。目標金額で着けば勝ち！',
+    check: '通るとスタンプ。止まるとイベントも。',
+    event: '止まるとイベント（3枚から1枚）。',
+    cardshop: '止まるとカードを買える（品ぞろえは5ラウンドごとに入れ替え）。',
+    stockshop: '止まると株の売買ができる。',
     lucky: '止まるとサラリーの10〜25%のボーナス。',
   };
   return `<div class="tip-h">${esc(tileName(s, i))}</div><div>${D[o.t] || ''}</div>`;
@@ -988,10 +1033,10 @@ function showResults(s) {
 
 // ---------------- 初回の案内 ----------------
 const TUTORIAL = [
-  { img: 'assets/img/c_double.webp', t: 'サイコロで進もう', d: 'サイコロの目だけ進みます。分かれ道では好きな方向を選べます。ボタンにマウスを乗せると、止まれるマスが青く光ります。' },
-  { img: 'assets/img/m_sun.webp', t: 'スタンプを集めて銀行へ', d: '太陽・月・星・花の4つのチェックポイントを通ってから銀行に着くと、サラリーがもらえてレベルアップ。' },
-  { img: 'assets/img/a_hidamari_a.webp', t: 'お店を買って増資しよう', d: '同じエリアのお店をたくさん持つほど買い物料が跳ね上がります。そのエリアの株を買ってから増資すると、株価も上がって大もうけ！' },
-  { img: 'assets/img/trophy.webp', t: '目標金額で銀行にゴール', d: '総資産が目標金額に届いた状態で銀行に着いたら勝ち。だれかの総資産がマイナスになったら、その時点で順位が決まります。' },
+  { img: 'assets/img/c_double.webp', t: 'サイコロで進もう', d: '分かれ道では好きな方へ。マウスを乗せると止まれるマスが光ります。' },
+  { img: 'assets/img/m_sun.webp', t: 'スタンプを集めて銀行へ', d: '4つのスタンプを集めて銀行に着くと、サラリーをもらってレベルアップ。' },
+  { img: 'assets/img/a_hidamari_a.webp', t: 'お店を買って増資', d: '同じエリアの店を集めるほど買い物料が跳ね上がる。株を買ってから増資すると大もうけ！' },
+  { img: 'assets/img/trophy.webp', t: '目標金額で銀行にゴール', d: '目標金額を持って銀行に着いたら勝ち。だれかの総資産がマイナスになったら、そこで順位が決まります。' },
 ];
 function showTutorial(force) {
   if (!force && LS.get('tutorialDone', false)) return;
@@ -1011,20 +1056,20 @@ function showTutorial(force) {
 function showRules() {
   modal(`<div class="rules"><h2>あそびかた</h2>
   <ol>
-  <li><b>サイコロで進む</b>：分かれ道では好きな方へ。来た道は戻れません（ワープ直後だけ自由）。</li>
-  <li><b>スタンプを集めて銀行へ</b>：太陽・月・星・花の4つのチェックポイントを通って銀行に着くと、サラリー（基本給＋レベル給＋持ち店価格の10%）がもらえてレベルアップ。</li>
-  <li><b>お店を買う</b>：空いている店に止まると買えます。同じエリアの店をたくさん持つほど、買い物料と増資の上限がどんどん上がります。</li>
-  <li><b>買い物料</b>：他人の店に止まると、持ち主に買い物料を払います。そのエリアの株を持っている人には配当（1株4%・最大20%）が銀行から出ます。</li>
-  <li><b>増資</b>：自分の店に止まると、エリアに関係なく好きな自分の店に増資できます（1回999万円まで）。店価格・買い物料・株価が上がります。</li>
-  <li><b>株</b>：株屋と銀行で売買できます（銀行は通過でもOK）。株価はエリアの店価格の合計で決まります。10株以上の大口売買は株価を±7%動かし、動いた後の値段で取引されます。同じターンに同じエリアの株を売り買い往復はできません。</li>
-  <li><b>5倍買い</b>：他人の店に止まったら、店価格の5倍で奪えます（持ち主に3倍、2倍は銀行へ）。</li>
-  <li><b>空き地</b>：コンビニ・料金ゲート・ライブハウス・ヘリポート・開運神社・居酒屋・不動産屋から建てられます。自分で止まると特殊能力、他人が止まると特殊な支払い。</li>
-  <li><b>イベント</b>：イベントマスか、チェックポイントにぴったり止まると発生。No.0X〜9X の3枚から1枚。どの番台も良いこと7・悪いこと3。</li>
-  <li><b>カード</b>：カードショップやイベントで入手。最大3枚、1ターン1枚まで。ショップの品ぞろえは4種類で、5ラウンドごとに入れ替わります（1つはセール）。のろのろ呪文は自分にも使えます。</li>
-  <li><b>お金が足りないとき</b>：株を相場の90%で売り、それでも足りなければ店を競売（落札額の10%は銀行へ）。</li>
-  <li><b>自主競売</b>：サイコロを振る前に、自分の店を競売に出せます（手数料なし・入札なしなら銀行が店価格で買い取り）。</li>
-  <li><b>使えるお金</b>：店の購入・増資・5倍買いに使えるのは「現金＋株の90%」まで。</li>
-  <li><b>勝利</b>：目標金額以上の総資産で銀行に着いたら勝ち。だれかの総資産がマイナスになったらその場で終了し、総資産で順位を決めます。</li>
+  <li><b>移動</b>：サイコロの目だけ進む。分かれ道は好きな方へ（来た道は戻れない）。</li>
+  <li><b>サラリー</b>：4つのスタンプを集めて銀行に着くともらえて、レベルアップ。</li>
+  <li><b>お店</b>：空いている店に止まると買える。同じエリアを集めるほど買い物料と増資の上限が上がる。</li>
+  <li><b>買い物料</b>：他人の店に止まると払う。そのエリアの株主には配当が出る。</li>
+  <li><b>増資</b>：自分の店に止まると、好きな自分の店に増資できる。</li>
+  <li><b>株</b>：株屋と銀行で売買（銀行は通過でもOK）。10株以上の売買で株価が±7%動く。</li>
+  <li><b>5倍買い</b>：他人の店に止まったら、店価格の5倍で奪える。</li>
+  <li><b>空き地</b>：7種類の建物を建てられる。手番の最初に1回だけ改築できる。</li>
+  <li><b>イベント</b>：イベントマスか、スタンプのマスに止まると3枚から1枚選ぶ。</li>
+  <li><b>カード</b>：最大3枚、1ターン1枚。ショップの品ぞろえは5ラウンドごとに変わる。</li>
+  <li><b>お金が足りない</b>：株を90%で売り、まだ足りなければ店が競売に。</li>
+  <li><b>自主競売</b>：手番の最初に自分の店を競売に出せる（手数料なし）。</li>
+  <li><b>使えるお金</b>：買う・増資・5倍買いは「現金＋株の90%」まで。</li>
+  <li><b>勝利</b>：目標金額で銀行に着いたら勝ち。だれかの総資産がマイナスになったら、そこで順位決定。</li>
   </ol>
   <p class="small">株価・配当・増資上限・5倍買いの配分などは「いただきストリート」のルールを参考にしています。店名・イベント・建物はオリジナルです。</p>
   <div class="pbtns"><button class="btn primary" data-close>OK</button></div></div>`, { cls: 'wide' });

@@ -184,6 +184,12 @@ export class BoardView {
     g.classList.remove('hop'); void g.getBBox(); g.classList.add('hop');
     await wait(200 / this.speed);
   }
+  // エリアの強調（株・増資で選んでいるエリア）。list が空なら解除
+  focus(list = [], sel = null) {
+    if (!this.gTiles) return;
+    this.gTiles.classList.toggle('focusing', list.length > 0);
+    this.tiles.forEach((g, i) => { g.classList.toggle('focus', list.includes(i)); g.classList.toggle('fsel', i === sel); });
+  }
   // マスのハイライト（方向選択など）
   hilite(list, cls = 'hl') {
     this.gHi.innerHTML = '';

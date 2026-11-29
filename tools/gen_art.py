@@ -21,6 +21,13 @@ add('title', 'Wide key visual for a cheerful board game about running shops in a
     'A lively shopping street at golden hour with colorful little shops, festival lanterns and banners without writing, '
     'gold coins and banknotes fluttering in the air, a big pair of dice bouncing in the foreground, a rising stock chart arrow made of light in the sky, '
     'a bank building with a clock tower in the distance. Bright, joyful, inviting. ' + STYLE, '16:9')
+for k in 'abc':
+    add('title_' + k, 'Wide key visual for a cheerful board game about running shops in a cozy Japanese shopping town. '
+        'A lively shopping street at golden hour with colorful little shops and festival lanterns, '
+        'all shop signs and banners are plain colored boards with simple pictograms only, absolutely no letters or text anywhere, '
+        'gold coins fluttering in the air, a rising stock chart arrow made of light in the sky, '
+        'a bank building with a clock tower in the distance, the lower right foreground is an empty sunny stone-paved plaza. '
+        'No dice. Bright, joyful, inviting. ' + STYLE, '16:9')
 add('bg_hidamari', 'Top-down aerial view map background of a cozy little town park: soft green lawns, flower beds, small trees, '
     'tiny rooftops of houses scattered along the edges, a few stone paths, very soft and low-contrast so that game tiles can be placed on top, '
     'the center area mostly open grass. ' + STYLE, '1:1')
@@ -113,6 +120,14 @@ ICONS = {
     'c_close': 'a closed shop shutter with a sleepy moon and a lock',
     'c_crash': 'a falling red chart arrow with a gossiping speech bubble',
     'c_snail': 'a cute snail wearing a wizard hat casting a slow spell',
+    'c_free': 'a shiny golden VIP pass ticket with a star and a smiling shopping bag',
+    'c_uturn': 'a cute road sign with a curved U-turn arrow',
+    'c_triple': 'three cute white dice stacked in a little tower with sparkles',
+    'c_boostinv': 'a small shop building with a big green upward arrow and coins, power-up glow',
+    'c_plus3': 'a pair of plain white winged running sneakers with no logos, no stripes and no brand marks, with a plus sign sparkle',
+    'fx_flame': 'a burst of bright orange cartoon flames and a rocket exhaust trail, flames spreading from the bottom left, the center is empty',
+    'fx_snail': 'a cute small sleepy snail with a brown spiral shell, side view',
+    'fx_glove': 'a cute white cartoon glove hand pointing up and to the right with the index finger',
 }
 for n, d in ICONS.items():
     add(n, ICON + 'The icon shows ' + d + '. ' + STYLE)
