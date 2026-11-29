@@ -367,3 +367,5 @@ details.rebuild summary { cursor: pointer; color: var(--ink2); }
   .bgrid { grid-template-columns: 1fr; }
 }
 .evs-card { width: 96px; height: 96px; object-fit: contain; filter: drop-shadow(0 4px 6px rgba(0,0,0,.3)); }
+.goal-badge { font-size: 11px; background: var(--gold); color: #fff; border-radius: 6px; padding: 1px 6px; margin-left: 6px; vertical-align: 2px; }
+.goal-badge.bad { background: var(--bad); }

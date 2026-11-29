@@ -82,6 +82,10 @@ function initTitle() {
     $('#btn-resume').onclick = () => { audio.unlock(); resumeHost(saved); };
   }
   const q = new URLSearchParams(location.search).get('room');
+  const tq = new URLSearchParams(location.search).get('turn');
+  if (tq && !hasTurn()) {
+    try { const [a, ...k] = atob(tq).split(':'); if (a && k.length) saveNetConfig({ meteredApp: a, meteredKey: k.join(':') }); } catch {}
+  }
   if (q) {
     $('#in-code').value = q.toUpperCase();
     // 同じタブで再読み込みした場合は自動で入り直す
@@ -184,8 +188,11 @@ function miniMap(M) {
 $('#btn-leave').onclick = () => { leaveToTitle(); };
 $$('#speed-seg button').forEach(b => b.onclick = () => { app.speed = b.dataset.v; LS.set('speed', app.speed); renderLobby(); });
 $('#btn-copy').onclick = () => {
-  const url = `${location.origin}${location.pathname}?room=${app.code}`;
-  navigator.clipboard?.writeText(url).then(() => toast('URLをコピーしました'), () => toast(url, 5000));
+  // ホストが TURN を設定していれば、招待URLに含めて友だちは開くだけで使えるようにする
+  const c = netConfig();
+  const turn = c.meteredApp && c.meteredKey ? '&turn=' + encodeURIComponent(btoa(c.meteredApp + ':' + c.meteredKey)) : '';
+  const url = `${location.origin}${location.pathname}?room=${app.code}${turn}`;
+  navigator.clipboard?.writeText(url).then(() => toast('招待URLをコピーしました' + (turn ? '（通信設定つき）' : '')), () => toast(url, 5000));
 };
 $('#btn-start').onclick = () => startGame();
 $$('#len-seg button').forEach(b => b.onclick = () => { app.lobby.len = +b.dataset.v; LS.set('len', app.lobby.len); lobbyChanged(); });
@@ -395,7 +402,7 @@ async function joinRoom(code) {
     history.replaceState(null, '', `?room=${code}`);
     sessionStorage.setItem('okuman.room', code);
   } catch (e) {
-    toast('部屋に入れませんでした（コード違い・ホスト不在・回線の制限など）', 5000);
+    toast('部屋に入れませんでした。コード違い・ホスト不在のほか、回線の相性の場合はタイトルの「通信の設定」でTURNを設定すると改善します' + (hasTurn() ? '' : '（現在TURN未設定）'), 7000);
     app.mode = null;
   }
 }
@@ -832,7 +839,7 @@ function showResults(s) {
   confetti();
   setTimeout(() => {
     modal(`<div class="result"><img class="trophy" src="assets/img/trophy.webp"><h2>ゲーム終了</h2><p>${why}</p>
-      <div class="rlist">${s.over.ranking.map((r, k) => { const p = s.players[r.i]; return `<div class="rrow r${k + 1}" style="--c:${p.color}"><b class="rr-n">${k + 1}位</b><img src="${IMG.av(p.avatar)}"><span class="rr-name">${esc(p.name)}</span><b class="rr-t">${yen(r.total)}</b></div>`; }).join('')}</div>
+      <div class="rlist">${s.over.ranking.map((r, k) => { const p = s.players[r.i]; return `<div class="rrow r${k + 1}" style="--c:${p.color}"><b class="rr-n">${k + 1}位</b><img src="${IMG.av(p.avatar)}"><span class="rr-name">${esc(p.name)}${k === 0 && s.over.reason === 'target' ? '<span class="goal-badge">目標達成</span>' : ''}${s.over.reason === 'bankrupt' && r.i === s.over.p ? '<span class="goal-badge bad">破産</span>' : ''}</span><b class="rr-t">${yen(r.total)}</b></div>`; }).join('')}</div>
       <div class="small">${s.round}ラウンド ・ ${s.turn}ターン</div>
       <div class="pbtns">${app.mode !== 'guest' ? '<button class="btn primary" id="rs-again">もう一度（ロビーへ）</button>' : ''}<button class="btn" id="rs-title">タイトルへ</button></div></div>`, { sticky: true, cls: 'res' });
     $('#rs-title').onclick = () => { $('#modal').hidden = true; leaveToTitle(); };
