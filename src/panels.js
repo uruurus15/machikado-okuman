@@ -217,7 +217,12 @@ const PANELS = {
     root.appendChild(box);
     box.querySelector('#st-skip')?.addEventListener('change', e => ctx.setPref('skipPassStock', e.target.checked));
     const r = box.querySelector('#st-r');
-    const maxN = a => mode === 'buy' ? Math.min(RULES.stockMaxBuy, Math.floor(p.cash / E.stockPrice(s, a))) : p.shares[a];
+    const maxN = a => {
+      if (mode !== 'buy') return p.shares[a];
+      let n = Math.min(RULES.stockMaxBuy, Math.floor(p.cash / E.stockPrice(s, a)));
+      while (n > 0 && E.tradePrice(s, a, n, 'buy') * n > p.cash) n--;
+      return n;
+    };
     const list = () => {
       box.querySelector('#st-list').innerHTML = Object.keys(s.areas).map(a => {
         const A = s.areas[a], pr = E.stockPrice(s, a), n = maxN(a);
@@ -233,9 +238,9 @@ const PANELS = {
       const sl = box.querySelector('#st-sl');
       if (!sel) { sl.hidden = true; box.querySelector('#st-go').disabled = true; box.querySelector('#st-prev').innerHTML = P.bought && mode === 'buy' ? '今回はもう株を買いました' : 'エリアを選んでください'; return; }
       const n = maxN(sel); sl.hidden = false; r.max = Math.max(1, n); if (+r.value > n) r.value = n; if (+r.value < 1) r.value = Math.min(n, 10);
-      const pr = E.stockPrice(s, sel), k = +r.value;
+      const k = +r.value, pr = E.tradePrice(s, sel, k, mode);
       box.querySelector('#st-v').textContent = `${k}株`;
-      box.querySelector('#st-prev').innerHTML = `${mode === 'buy' ? '支払い' : '受け取り'} <b>${yen(pr * k)}</b>${k >= 10 ? `<br><span class="small">10株以上なので、取引後に株価が${mode === 'buy' ? '上がり' : '下がり'}ます</span>` : ''}`;
+      box.querySelector('#st-prev').innerHTML = `${mode === 'buy' ? '支払い' : '受け取り'} <b>${yen(pr * k)}</b>（1株 ${pr}万）${k >= 10 ? `<br><span class="small">10株以上の大口なので、株価が${mode === 'buy' ? '7%上がった' : '7%下がった'}値段で取引されます</span>` : ''}`;
       box.querySelector('#st-go').disabled = !(k >= 1 && k <= n);
     };
     box.querySelectorAll('#st-mode button').forEach(b => b.addEventListener('click', () => {

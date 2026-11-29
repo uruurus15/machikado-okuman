@@ -65,6 +65,29 @@ console.log('[stock round trip]');
   ok(!E.dispatch(s2, 0, { t: 'buy', a: b2, n: 50 }).ok, '同じターンに売ったエリアは別の訪問でも買い戻せない');
 }
 
+// --- 1c. 総資産がマイナスになったらその場で終了して順位付け ---
+console.log('[bankrupt]');
+{
+  const s = E.newGame({ mapId: 'hidamari', seed: 77, players: [{ name: 'A' }, { name: 'B' }, { name: 'C' }] });
+  s.players[2].cash = 5000; s.players[1].cash = 3000;
+  // A が他人の店で大きな買い物料を払って総資産がマイナスになる状況を作る
+  const shop = s.sq.find(o => o.t === 'shop');
+  shop.owner = 1; shop.value = 3000;
+  s.players[0].cash = 10; s.players[0].pos = shop.i;
+  s.pend = null; s.q = [{ k: 'land', i: shop.i }];
+  s.cur = 0;
+  // 内部の run を回すため、任意の dispatch で進める代わりに pre を経由
+  s.pend = { id: 990, type: 'dir', actor: 0, opts: [shop.i], left: 0 };
+  s.mv = { left: 0, total: 0 };
+  const r = E.dispatch(s, 0, { t: 'dir', to: shop.i });
+  ok(r.ok, '進行できる');
+  ok(s.over && s.over.reason === 'bankrupt' && s.over.p === 0, `破産で終了する (${JSON.stringify(s.over && s.over.reason)})`);
+  ok(!s.pend, '終了後は入力待ちがない');
+  const tots = s.over.ranking.map(x => x.total);
+  ok(tots.every((t, k) => k === 0 || tots[k - 1] >= t), '順位は総資産の降順');
+  ok(E.dispatch(s, 1, { t: 'roll' }).ok === false, '終了後は操作できない');
+}
+
 // --- 2. 自動対戦 ---
 function play(mapId, seed, nPlayers = 4, opts = {}) {
   const s = E.newGame({ mapId, seed, players: Array.from({ length: nPlayers }, (_, i) => ({ name: 'B' + i, bot: true })) });

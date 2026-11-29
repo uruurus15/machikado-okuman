@@ -132,6 +132,15 @@ export function botAction(s, pid) {
       return { t: good && cash - P.cost > 600 ? 'yes' : 'no' };
     }
     case 'stock': {
+      if (p.style === 'pump') {
+        const lock = s.tradeLock || {};
+        for (const a in p.shares) if (p.shares[a] >= 10 && lock[a] !== 'buy' && P.bought !== a && P.sell) return { t: 'sell', a, n: p.shares[a] };
+        if (!P.bought) {
+          const cand = Object.keys(s.areas).filter(a => lock[a] !== 'sell' && !(P.sold || []).includes(a)).sort((x, y) => E.stockPrice(s, y) - E.stockPrice(s, x));
+          for (const a of cand) { const n = Math.min(RULES.stockMaxBuy, Math.floor((cash - 50) / (E.stockPrice(s, a) * 1.08))); if (n >= 10) return { t: 'buy', a, n }; }
+        }
+        return { t: 'done' };
+      }
       if (insiderStyle && !P.bought) {
         // 増資余地の大きいエリアの株を限界まで買う
         let best = null, bv = 0;
@@ -141,7 +150,7 @@ export function botAction(s, pid) {
           if (room > bv) { bv = room; best = a; }
         }
         if (best) {
-          const n = Math.min(RULES.stockMaxBuy, Math.floor((cash - 50) / E.stockPrice(s, best)));
+          const n = Math.min(RULES.stockMaxBuy, Math.floor((cash - 50) / (E.stockPrice(s, best) * 1.08)));
           if (n > 0) return { t: 'buy', a: best, n };
         }
         return { t: 'done' };
@@ -152,7 +161,7 @@ export function botAction(s, pid) {
         const own = E.ownedInArea(s, a, pid);
         // 2軒以上持つエリアは「株を買ってから増資」狙いで積極的に、それ以外は余裕があるときだけ
         const keep = own >= 2 ? 300 : 900;
-        const n = Math.min(RULES.stockMaxBuy, Math.floor((cash - keep) / pr));
+        const n = Math.min(RULES.stockMaxBuy, Math.floor((cash - keep) / (pr * 1.08)));
         if (n > 0 && own > 0) return { t: 'buy', a, n };
       }
       return { t: 'done' };

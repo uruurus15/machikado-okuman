@@ -96,6 +96,13 @@ export function stockPrice(s, a) {
   for (const i of A.tiles) sum += s.sq[i].value;
   return Math.max(1, Math.round(sum * RULES.stockPriceK * A.rate));
 }
+// 売買の約定単価: 10株以上の大口は値動き後の価格（買いは上がった後、売りは下がった後）
+export function tradePrice(s, a, n, side) {
+  if (n < RULES.stockBigTrade) return stockPrice(s, a);
+  const A = s.areas[a], r0 = A.rate;
+  A.rate = side === 'buy' ? r0 * RULES.stockRateStep : r0 / RULES.stockRateStep;
+  const p = stockPrice(s, a); A.rate = r0; return p;
+}
 export function liquidPrice(s, a) { return Math.floor(stockPrice(s, a) * RULES.liquidSellRate); }
 export function stockValue(s, pid) {
   const p = s.players[pid]; let v = 0;
@@ -859,10 +866,10 @@ function stockAction(s, P, pid, p, a) {
     if (P.bought) return '株を買えるのは1回につき1エリアまでです';
     if ((P.sold || []).includes(a.a) || (s.tradeLock || {})[a.a] === 'sell') return 'このターンに売ったエリアの株は買い戻せません';
     if (n > RULES.stockMaxBuy) return '1回に買えるのは99株までです';
-    const pr = stockPrice(s, a.a);
+    const before = stockPrice(s, a.a);
+    const pr = tradePrice(s, a.a, n, 'buy');
     if (pr * n > p.cash) return '現金が足りません';
     p.cash -= pr * n; p.shares[a.a] += n;
-    const before = pr;
     if (n >= RULES.stockBigTrade) A.rate *= RULES.stockRateStep;
     fx(s, { t: 'stockBuy', p: pid, a: a.a, n, amt: pr * n });
     if (n >= RULES.stockBigTrade) fx(s, { t: 'stock', a: a.a, before, after: stockPrice(s, a.a), why: '大口買い' });
@@ -875,11 +882,12 @@ function stockAction(s, P, pid, p, a) {
     if (!P.sell) return 'ここでは株を売れません';
     if (P.bought === a.a || (s.tradeLock || {})[a.a] === 'buy') return 'このターンに買ったエリアの株はすぐには売れません';
     if (n > p.shares[a.a]) return '株が足りません';
-    const pr = stockPrice(s, a.a);
+    const before = stockPrice(s, a.a);
+    const pr = tradePrice(s, a.a, n, 'sell');
     p.cash += pr * n; p.shares[a.a] -= n;
     if (n >= RULES.stockBigTrade) A.rate /= RULES.stockRateStep;
     fx(s, { t: 'stockSell', p: pid, a: a.a, n, amt: pr * n });
-    if (n >= RULES.stockBigTrade) fx(s, { t: 'stock', a: a.a, before: pr, after: stockPrice(s, a.a), why: '大口売り' });
+    if (n >= RULES.stockBigTrade) fx(s, { t: 'stock', a: a.a, before, after: stockPrice(s, a.a), why: '大口売り' });
     log(s, `${p.name}は${A.name}の株を${n}株売却（${yen(pr * n)}）`);
     (s.tradeLock = s.tradeLock || {})[a.a] = 'sell';
     s.pend = { ...P, id: ++s.seq, sold: [...(P.sold || []), a.a] };

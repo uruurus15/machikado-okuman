@@ -256,7 +256,13 @@ function publish(fx) {
   if (app.mode === 'host') LS.set('hostsave', { code: app.code, lobby: app.lobby, s: app.s, token: app.token });
   if (app.mode === 'solo') LS.set('solosave', { lobby: app.lobby, s: app.s });
 }
-function slim(s) { return { ...s, log: s.log.slice(-40) }; }
+// ゲストに送る状態: ログを短くし、他人の入札額とイベントの中身の番号は伏せる
+function slim(s) {
+  const o = { ...s, log: s.log.slice(-40) };
+  if (s.pend?.type === 'auction') o.pend = { ...s.pend, bids: Object.fromEntries(Object.keys(s.pend.bids).map(k => [k, true])) };
+  if (s.pend?.type === 'event') o.pend = { ...s.pend, opts: s.pend.opts.map(no => Math.floor(no / 10) * 10) };
+  return o;
+}
 
 function act(a) {
   sfx.click();
@@ -679,7 +685,11 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) { do
 function renderAll(s) {
   notifyTurn(s);
   renderHud(s);
-  renderPanel($('#panel'), s, app.me, panelCtx);
+  // 競売の入札中は、他の人の入札で自分の入力欄を作り直さない
+  const P = s.pend;
+  const key = P ? `${P.id}:${P.type}:${P.type === 'auction' ? (P.actors.includes(app.me) && !(app.me in P.bids)) : P.actor}` : 'none';
+  if (!(P && P.type === 'auction' && key === app._panelKey)) renderPanel($('#panel'), s, app.me, panelCtx);
+  app._panelKey = key;
   $('#panel').classList.remove('locked');
   renderTabs(s);
   board.setCur(s.cur);
@@ -879,7 +889,7 @@ function showRules() {
   <li><b>お店を買う</b>：空いている店に止まると買えます。同じエリアの店をたくさん持つほど、買い物料と増資の上限がどんどん上がります。</li>
   <li><b>買い物料</b>：他人の店に止まると、持ち主に買い物料を払います。そのエリアの株を持っている人には配当（1株4%・最大20%）が銀行から出ます。</li>
   <li><b>増資</b>：自分の店に止まると、同じエリアの自分の店に増資できます（1回999万円まで）。店価格・買い物料・株価が上がります。</li>
-  <li><b>株</b>：株屋と銀行で売買できます（銀行は通過でも買える）。株価はエリアの店価格の合計で決まり、10株以上の売買で±7%動きます。</li>
+  <li><b>株</b>：株屋と銀行で売買できます（銀行は通過でもOK）。株価はエリアの店価格の合計で決まります。10株以上の大口売買は株価を±7%動かし、動いた後の値段で取引されます。同じターンに同じエリアの株を売り買い往復はできません。</li>
   <li><b>5倍買い</b>：他人の店に止まったら、店価格の5倍で奪えます（持ち主に3倍、2倍は銀行へ）。</li>
   <li><b>空き地</b>：コンビニ・料金ゲート・ライブハウス・ヘリポート・開運神社・居酒屋・不動産屋から建てられます。自分で止まると特殊能力、他人が止まると特殊な支払い。</li>
   <li><b>イベント</b>：No.0X〜9X の3枚から1枚。どの番台も良いこと7・悪いこと3。</li>
@@ -930,4 +940,4 @@ document.addEventListener('keydown', e => {
   }
 })();
 // デバッグ用
-window.__ok = { app, E, board, botAction, render: () => renderAll(app.view), setFuzz(v) { app.fuzz = v; }, setAuto(v) { app.autoplay = v; if (app.mode === 'guest') pump(); else scheduleBots(); } };
+window.__ok = { app, E, board, botAction, render: () => renderAll(app.view), results: () => showResults(app.view), setFuzz(v) { app.fuzz = v; }, setAuto(v) { app.autoplay = v; if (app.mode === 'guest') pump(); else scheduleBots(); } };
