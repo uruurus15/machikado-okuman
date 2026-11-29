@@ -55,6 +55,14 @@ console.log('[stock round trip]');
   ok(E.dispatch(s2, 0, { t: 'buy', a, n: 99 }).ok, '買いは成功');
   ok(!E.dispatch(s2, 0, { t: 'sell', a, n: 99 }).ok, '同じ訪問で買ったエリアはすぐ売れない');
   ok(s2.players[0].cash + s2.players[0].shares[a] * E.stockPrice(s2, a) >= c1 - 1, '買い直後の評価は減らない');
+  // 銀行（通過）で買い、同じターンの株屋で売る
+  s2.pend = { id: 902, type: 'stock', actor: 0, sell: true, bought: false, where: 'stockshop' };
+  ok(!E.dispatch(s2, 0, { t: 'sell', a, n: 99 }).ok, '同じターンの別の訪問でも、買ったエリアはすぐ売れない');
+  const b2 = Object.keys(s2.areas)[1];
+  s2.players[0].shares[b2] = 50;
+  ok(E.dispatch(s2, 0, { t: 'sell', a: b2, n: 50 }).ok, '別エリアは売れる');
+  s2.pend = { id: 903, type: 'stock', actor: 0, sell: true, bought: false, where: 'bank' };
+  ok(!E.dispatch(s2, 0, { t: 'buy', a: b2, n: 50 }).ok, '同じターンに売ったエリアは別の訪問でも買い戻せない');
 }
 
 // --- 2. 自動対戦 ---

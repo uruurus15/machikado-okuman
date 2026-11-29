@@ -6,7 +6,7 @@ import { botAction, pendingActors, chooseDir } from './bot.js';
 import { BoardView, IMG, yen, shortYen, wait, mix } from './view.js';
 import { renderPanel, tileName } from './panels.js';
 import { sfx, audio, bgmStart } from './audio.js';
-import { Host, Guest, makeCode, netConfig, saveNetConfig, hasTurn } from './net.js';
+import { Host, Guest, makeCode, netConfig, saveNetConfig, hasTurn, testTurn } from './net.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -48,10 +48,15 @@ function modal(html, opts = {}) {
   const m = $('#modal'), b = $('#modal-box');
   b.className = 'modal-box ' + (opts.cls || '');
   b.innerHTML = html; m.hidden = false;
-  const close = () => { m.hidden = true; opts.onClose?.(); };
+  let closed = false;
+  const close = () => { if (closed) return; closed = true; if (app.curModal === ctl) m.hidden = true; opts.onClose?.(); };
+  const ctl = { close, sticky: !!opts.sticky };
+  if (app.curModal && app.curModal !== ctl) { const prev = app.curModal; app.curModal = ctl; prev.superseded?.(); }
+  app.curModal = ctl;
   if (!opts.sticky) m.onclick = e => { if (e.target === m) close(); };
   else m.onclick = null;
   b.querySelectorAll('[data-close]').forEach(x => x.addEventListener('click', close));
+  ctl.superseded = () => { if (!closed) { closed = true; opts.onClose?.(); } };
   return { close, box: b };
 }
 function confirmBox(text, yes) {
@@ -100,9 +105,15 @@ function netSettings() {
     <p class="small">家のネットワーク同士でつながらないときのために、Metered の TURN サーバーを使います。<br>アプリ名（xxx.metered.live の xxx）と API キーを入れてください。ここで入れた値はこのブラウザにだけ保存されます。</p>
     <label class="frm">アプリ名 <input id="nc-app" value="${esc(c.meteredApp || '')}"></label>
     <label class="frm">APIキー <input id="nc-key" value="${esc(c.meteredKey || '')}"></label>
-    <p class="small">状態: ${hasTurn() ? 'TURN 設定あり' : 'STUN のみ'}</p>
-    <div class="pbtns"><button class="btn primary" id="nc-save">保存</button><button class="btn" data-close>閉じる</button></div></div>`);
-  $('#nc-save').onclick = () => { saveNetConfig({ meteredApp: $('#nc-app').value.trim(), meteredKey: $('#nc-key').value.trim() }); m.close(); toast('保存しました'); };
+    <p class="small" id="nc-st">状態: ${hasTurn() ? 'TURN 設定あり（確認中…）' : 'STUN のみ'}</p>
+    <div class="pbtns"><button class="btn primary" id="nc-save">保存して確認</button><button class="btn" data-close>閉じる</button></div></div>`);
+  const check = async () => {
+    const r = await testTurn();
+    const st = $('#nc-st'); if (!st) return;
+    st.innerHTML = r.ok ? `<b class="good">TURN 資格情報を取得できました（${r.n}件）</b>` : (hasTurn() ? `<b class="warn">TURN を取得できません: ${esc(r.err)}</b>` : '状態: STUN のみ');
+  };
+  if (hasTurn()) check();
+  $('#nc-save').onclick = () => { saveNetConfig({ meteredApp: $('#nc-app').value.trim(), meteredKey: $('#nc-key').value.trim() }); $('#nc-st').textContent = '確認中…'; check(); };
 }
 
 // ---------------- ロビー ----------------
@@ -134,7 +145,8 @@ async function startHost(code = makeCode(), restore = null) {
   try {
     app.host = new Host(code, { data: onHostData, close: onHostClose, error: e => console.warn(e) });
     await app.host.open();
-    $('#net-status').innerHTML = `部屋ができました。コードかURLを友だちに送ってください。${hasTurn() ? '' : '<br><span class="small">（TURN未設定：つながらない場合は「通信の設定」を）</span>'}`;
+    $('#net-status').innerHTML = `部屋ができました。コードか招待URLを友だちに送ってください。<br><span class="small" id="turn-st">${hasTurn() ? 'TURN 確認中…' : 'TURN 未設定（つながらない場合はタイトルの「通信の設定」を）'}</span>`;
+    if (hasTurn()) testTurn().then(r => { const el = $('#turn-st'); if (el) el.innerHTML = r.ok ? '<b class="good">TURN OK</b>（家が違う友だちともつながりやすい）' : `<b class="warn">TURN NG: ${esc(r.err)}</b>`; });
   } catch (e) {
     $('#net-status').textContent = '部屋を作れませんでした: ' + (e.type || e.message || e);
   }
@@ -198,7 +210,7 @@ $('#btn-start').onclick = () => startGame();
 $$('#len-seg button').forEach(b => b.onclick = () => { app.lobby.len = +b.dataset.v; LS.set('len', app.lobby.len); lobbyChanged(); });
 
 function leaveToTitle() {
-  clearLater(app.botTimer); clearTimeout(app.aucTimer);
+  clearLater(app.botTimer); clearLater(app.aucTimer);
   app.host?.close(); app.guest?.close(); app.host = app.guest = null;
   app.s = app.view = null; app.queue = []; app.mode = null;
   history.replaceState(null, '', location.pathname);
@@ -307,7 +319,7 @@ function scheduleBots() {
   // 切断中のプレイヤーの番は20秒待ってCPUが代行
   const off = acts.find(isOffline);
   if (off != null) {
-    app.botTimer = setTimeout(() => {
+    app.botTimer = later(() => {
       if (!app.s.pend || !pendingActors(app.s).includes(off) || !isOffline(off)) return;
       toast(`${esc(app.s.players[off].name)}が切断中のため、CPUが代わりに操作します`);
       const r = doAct(off, botAction(app.s, off));
@@ -320,10 +332,10 @@ function scheduleAuctionTimer() {
   if (!s?.pend || s.pend.type !== 'auction' || app.mode === 'guest') return;
   if (app.aucId === s.pend.id) return;
   app.aucId = s.pend.id;
-  clearTimeout(app.aucTimer);
+  clearLater(app.aucTimer);
   const id = s.pend.id;
   app.aucDeadline = Date.now() + RULES.bidSeconds * 1000;
-  app.aucTimer = setTimeout(() => {
+  app.aucTimer = later(() => {
     const P = app.s.pend;
     if (!P || P.id !== id || P.type !== 'auction') return;
     for (const j of P.actors) if (!(j in P.bids) && app.s.pend === P) E.dispatch(app.s, j, { t: 'bid', amt: 0 });
@@ -539,7 +551,8 @@ function fuzzTick() {
   app.fz.n++;
   if (app.fz.n > 6) { act(botAction(app.view, app.me)); return; }
   const cf = $('#cf-y'); if (cf && !$('#modal').hidden) { cf.click(); return; }
-  if (!$('#modal').hidden) { $('#modal').hidden = true; }
+  if (!$('#modal').hidden && app.curModal && !app.curModal.sticky) app.curModal.close();
+  if (Math.random() < 0.1) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
   const panel = $('#panel');
   panel.querySelectorAll('input[type=range]').forEach(r => { r.value = Math.floor(Math.random() * (+r.max || 1)); r.dispatchEvent(new Event('input')); });
   panel.querySelectorAll('input[type=number]').forEach(r => { r.value = Math.round((+r.min || 0) + Math.random() * ((+r.max || 100) - (+r.min || 0))); });
@@ -548,7 +561,10 @@ function fuzzTick() {
   if (tiles.length && Math.random() < 0.4) { pickHandler.onPick(tiles[Math.floor(Math.random() * tiles.length)]); return; }
   if (cands.length) cands[Math.floor(Math.random() * cands.length)].click();
 }
-setInterval(() => { if (app.fuzz && !app.busy) fuzzTick(); }, 350);
+setInterval(() => {
+  if (app.fuzz && !app.busy) fuzzTick();
+  else if (app.fuzz && app.busy && Math.random() < 0.3) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+}, 350);
 
 // 設定による自動応答（銀行通過時の株画面を飛ばす等）
 function autoAnswer(s) {
@@ -632,13 +648,14 @@ function showEvent(f, ns) {
   const ev = EVENTS[f.no];
   const good = ev.s > 0;
   (good ? sfx.event : sfx.bad)();
-  return new Promise(res => {
+  return new Promise(res0 => {
+    let done = false; const res = () => { if (!done) { done = true; res0(); } };
     const m = modal(`<div class="evshow ${good ? 'good' : 'bad'}">
       <div class="evs-no">No.${String(f.no).padStart(2, '0')} <small>${EVENT_GROUPS[Math.floor(f.no / 10)]}</small></div>
       <div class="evs-t">${esc(ev.title)}</div>${ev.e.k === 'card' ? `<img class="evs-card" src="${IMG.card(ev.e.id)}">` : ''}<div class="evs-d">${esc(ev.text)}</div>
       <div class="evs-who">${esc(ns.players[f.p].name)}のイベント</div>
       <button class="btn primary" data-close>OK</button></div>`, { cls: 'ev', onClose: res });
-    setTimeout(() => { if (!$('#modal').hidden && m.box.querySelector('.evshow')) m.close(); }, (f.p === app.me ? 3200 : 2000) / spd());
+    setTimeout(() => { if (app.curModal && !$('#modal').hidden && m.box.querySelector('.evshow')) m.close(); res(); }, (f.p === app.me ? 3200 : 2000) / spd());
   });
 }
 const EMOTES = ['ナイス！', 'やったー', 'うそでしょ…', 'おねがい！', 'ありがとう', 'ごめん', 'はやく〜', 'GG'];
@@ -895,11 +912,11 @@ $('#btn-menu').onclick = () => {
   $('#mn-quit').onclick = () => confirmBox('タイトルに戻りますか？' + (app.mode === 'host' ? '<br>（ホストが抜けるとゲームが止まります。「前回の続きから」で再開できます）' : ''), () => { m.close(); leaveToTitle(); });
 };
 document.addEventListener('keydown', e => {
-  if (e.target.matches('input, textarea')) return;
+  if (e.target.matches?.('input, textarea')) return;
   if (e.code === 'Space') {
     const b = $('#btn-roll'); if (b && !$('#panel').classList.contains('locked')) { e.preventDefault(); b.click(); }
   }
-  if (e.key === 'Escape') { $('#modal').hidden = true; }
+  if (e.key === 'Escape' && !$('#modal').hidden && app.curModal && !app.curModal.sticky) app.curModal.close();
 });
 
 // ソロの途中再開

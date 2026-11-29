@@ -221,7 +221,8 @@ const PANELS = {
     const list = () => {
       box.querySelector('#st-list').innerHTML = Object.keys(s.areas).map(a => {
         const A = s.areas[a], pr = E.stockPrice(s, a), n = maxN(a);
-        const dis = mode === 'buy' ? (!!P.bought || n < 1 || (P.sold || []).includes(a)) : (p.shares[a] < 1 || P.bought === a);
+        const lock = (s.tradeLock || {})[a];
+        const dis = mode === 'buy' ? (!!P.bought || n < 1 || (P.sold || []).includes(a) || lock === 'sell') : (p.shares[a] < 1 || P.bought === a || lock === 'buy');
         return `<button class="strow ${sel === a ? 'on' : ''}" data-a="${a}" ${dis ? 'disabled' : ''} style="--ac:${A.color}">
           <span class="sw"></span><span class="st-n">${esc(A.name)}</span><span class="st-p">${pr}万</span><span class="st-h">${p.shares[a]}株</span><span class="sc-own">${areaOwners(s, a)}</span></button>`;
       }).join('');

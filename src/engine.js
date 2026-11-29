@@ -207,6 +207,7 @@ const TASK = {
     s.usedCard = false;
     p.coupon = false; p.boost = false;
     p.prev = -1; // 手番の最初はどの方向にも進める
+    s.tradeLock = {}; // このターンに売買したエリアの向き（往復売買の防止）
     if (p.skip) {
       p.skip = false;
       log(s, `${p.name}はお休み。`); fx(s, { t: 'msg', text: `${p.name}はお休み` });
@@ -856,7 +857,7 @@ function stockAction(s, P, pid, p, a) {
   if (!(n > 0)) return '株数を入力してください';
   if (a.t === 'buy') {
     if (P.bought) return '株を買えるのは1回につき1エリアまでです';
-    if ((P.sold || []).includes(a.a)) return '同じ訪問で売ったエリアの株は買い戻せません';
+    if ((P.sold || []).includes(a.a) || (s.tradeLock || {})[a.a] === 'sell') return 'このターンに売ったエリアの株は買い戻せません';
     if (n > RULES.stockMaxBuy) return '1回に買えるのは99株までです';
     const pr = stockPrice(s, a.a);
     if (pr * n > p.cash) return '現金が足りません';
@@ -866,12 +867,13 @@ function stockAction(s, P, pid, p, a) {
     fx(s, { t: 'stockBuy', p: pid, a: a.a, n, amt: pr * n });
     if (n >= RULES.stockBigTrade) fx(s, { t: 'stock', a: a.a, before, after: stockPrice(s, a.a), why: '大口買い' });
     log(s, `${p.name}は${A.name}の株を${n}株購入（${yen(pr * n)}）`);
+    (s.tradeLock = s.tradeLock || {})[a.a] = 'buy';
     s.pend = { ...P, id: ++s.seq, bought: a.a };
     return;
   }
   if (a.t === 'sell') {
     if (!P.sell) return 'ここでは株を売れません';
-    if (P.bought === a.a) return '同じ訪問で買ったエリアの株はすぐには売れません';
+    if (P.bought === a.a || (s.tradeLock || {})[a.a] === 'buy') return 'このターンに買ったエリアの株はすぐには売れません';
     if (n > p.shares[a.a]) return '株が足りません';
     const pr = stockPrice(s, a.a);
     p.cash += pr * n; p.shares[a.a] -= n;
@@ -879,6 +881,7 @@ function stockAction(s, P, pid, p, a) {
     fx(s, { t: 'stockSell', p: pid, a: a.a, n, amt: pr * n });
     if (n >= RULES.stockBigTrade) fx(s, { t: 'stock', a: a.a, before: pr, after: stockPrice(s, a.a), why: '大口売り' });
     log(s, `${p.name}は${A.name}の株を${n}株売却（${yen(pr * n)}）`);
+    (s.tradeLock = s.tradeLock || {})[a.a] = 'sell';
     s.pend = { ...P, id: ++s.seq, sold: [...(P.sold || []), a.a] };
     return;
   }

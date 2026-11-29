@@ -136,7 +136,7 @@ export function botAction(s, pid) {
         // 増資余地の大きいエリアの株を限界まで買う
         let best = null, bv = 0;
         for (const a in s.areas) {
-          if ((P.sold || []).includes(a)) continue;
+          if ((P.sold || []).includes(a) || (s.tradeLock || {})[a] === 'sell') continue;
           const room = s.areas[a].tiles.filter(i => s.sq[i].owner === pid && E.isShopLike(s.sq[i])).reduce((t, i) => t + E.investRoom(s, i), 0);
           if (room > bv) { bv = room; best = a; }
         }

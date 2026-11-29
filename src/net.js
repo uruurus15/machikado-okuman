@@ -29,6 +29,17 @@ function peerConfig(ice) {
   try { if (localStorage.getItem('okuman.relay') === '1') c.iceTransportPolicy = 'relay'; } catch {}
   return c;
 }
+// TURN 資格情報が取れるか実際に確かめる
+export async function testTurn(c = netConfig()) {
+  if (!c.meteredApp || !c.meteredKey) return { ok: false, err: '未設定' };
+  try {
+    const r = await fetch(`https://${c.meteredApp}.metered.live/api/v1/turn/credentials?apiKey=${encodeURIComponent(c.meteredKey)}`);
+    if (!r.ok) return { ok: false, err: 'HTTP ' + r.status };
+    const list = await r.json();
+    if (!Array.isArray(list) || !list.length) return { ok: false, err: '空の応答' };
+    return { ok: true, n: list.length };
+  } catch (e) { return { ok: false, err: 'アプリ名が違うか、通信できません' }; }
+}
 export function hasTurn() { const c = netConfig(); return !!(c.meteredApp && c.meteredKey); }
 
 export function makeCode() {
