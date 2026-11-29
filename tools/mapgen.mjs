@@ -94,14 +94,37 @@ function build(spec) {
   }));
   const ddist = from => { const d = new Array(P.length).fill(1e9); d[from] = 0; const q = [from]; while (q.length) { const x = q.shift(); for (const y of dadj[x]) if (d[y] > d[x] + 1) { d[y] = d[x] + 1; q.push(y); } } return d; };
   const DD = P.map((_, i) => ddist(i)), UD = P.map((_, i) => dist(i));
-  const tourOf = cs => { let best = 1e9; const perm = (rest, cur, acc) => { if (acc >= best) return; if (!rest.length) { best = Math.min(best, acc + DD[cur][bank]); return; } rest.forEach((c, k) => perm(rest.filter((_, j) => j !== k), c, acc + DD[cur][c])); }; perm(cs, bank, 0); return best; };
+  // 「来た道は戻れない」込みの距離: 状態 = (いるマス, ひとつ前のマス)
+  const states = []; const sid = new Map();
+  const S = (i, pv) => { const k = i + ':' + pv; if (!sid.has(k)) { sid.set(k, states.length); states.push([i, pv]); } return sid.get(k); };
+  P.forEach((_, i) => { S(i, -1); for (const j of P.keys()) if (dadj[j].includes(i)) S(i, j); });
+  const nextStates = st => { const [i, pv] = states[st]; let o = dadj[i].filter(j => j !== pv); if (!o.length) o = dadj[i]; return o.map(j => S(j, i)); };
+  const SN = states.map((_, st) => nextStates(st));
+  // 各状態から各マスへの最短歩数と、そのとき着く状態
+  const reach = states.map((_, st) => {
+    const d = new Array(states.length).fill(1e9); d[st] = 0; const q = [st];
+    while (q.length) { const x = q.shift(); for (const y of SN[x]) if (d[y] > d[x] + 1) { d[y] = d[x] + 1; q.push(y); } }
+    const best = new Array(P.length).fill(null);
+    d.forEach((v, s2) => { const t = states[s2][0]; if (v < 1e9 && (!best[t] || v < best[t][0])) best[t] = [v, s2]; });
+    return best;
+  });
+  const tourOf = cs => {
+    let best = 1e9;
+    const perm = (rest, st, acc) => {
+      if (acc >= best) return;
+      if (!rest.length) { const r = reach[st][bank]; if (r) best = Math.min(best, acc + r[0]); return; }
+      rest.forEach((c, k) => { const r = reach[st][c]; if (r) perm(rest.filter((_, j) => j !== k), r[1], acc + r[0]); });
+    };
+    perm(cs, S(bank, -1), 0);
+    return best;
+  };
   // スタンプ: 一周（銀行→4つ→銀行）が spec.tour の範囲に収まる中で、いちばん散らばる組み合わせ
   const pickChecks = () => {
     const [lo, hi] = spec.tour || [32, 44];
     const cand = [...P.keys()].filter(free);
     let seed = 12345; const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
     let best = null, bs = -1e9;
-    for (let it = 0; it < 6000; it++) {
+    for (let it = 0; it < 2500; it++) {
       const cs = []; while (cs.length < 4) { const c = cand[Math.floor(rnd() * cand.length)]; if (!cs.includes(c)) cs.push(c); }
       const tr = tourOf(cs);
       const pts = [bank, ...cs]; let spread = 1e9;

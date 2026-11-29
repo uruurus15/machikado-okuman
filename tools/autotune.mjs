@@ -25,7 +25,7 @@ for (const X of EXTRA_MAPS) {
   const M = MAPS.find(m => m.id === X.id);
   const b0 = M.salaryBase, l0 = M.salaryLevel, t0 = M.target, k0 = M.rentK || 1;
   let best = null;
-  for (const rk of [1, 0.85, 0.7]) for (const f of [1, 1.4, 1.8, 2.2]) for (const g of [0.85, 1]) {
+  for (const rk of [1, 0.85, 0.7]) for (const f of [0.7, 0.85, 1, 1.25]) for (const g of [0.9, 1, 1.15]) {
     M.salaryBase = Math.round(b0 * f / 10) * 10; M.salaryLevel = Math.round(l0 * f / 10) * 10; M.target = Math.round(t0 * g / 100) * 100; M.rentK = rk;
     const r = run(M);
     // 30〜34ラウンド・破産15%以下を目標に、買い物料はなるべく下げない
