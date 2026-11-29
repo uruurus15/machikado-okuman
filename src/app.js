@@ -133,7 +133,7 @@ function netSettings() {
 // ---------------- ロビー ----------------
 function defaultLobby() {
   return {
-    mapId: LS.get('map', 'hidamari'), speed: app.speed, len: LS.get('len', 1), cpu: LS.get('cpu', 'normal'), mode: LS.get('mode', 'normal'),
+    mapId: LS.get('map', 'hidamari'), speed: app.speed, len: LS.get('len', 1), cpu: LS.get('cpu', 'normal'), mode: LS.get('mode', 'normal'), target: LS.get('target', 0),
     seats: [
       { kind: 'human', name: myName(), avatar: prof.avatar, token: app.token, online: true },
       ...[1, 2, 3].map(i => cpuSeat(i)),
@@ -187,11 +187,14 @@ function renderLobby() {
   $('.mapcard.on')?.scrollIntoView({ block: 'nearest' });
   $$('#speed-seg button').forEach(b => b.classList.toggle('on', b.dataset.v === app.speed));
   const M0 = MAPS.find(m => m.id === L.mapId), len = L.len || 1;
-  $$('#len-seg button').forEach(b => { b.classList.toggle('on', +b.dataset.v === len); b.disabled = !isHost; });
+  $$('#len-seg button').forEach(b => { b.classList.toggle('on', b.dataset.v === String(len)); b.disabled = !isHost; });
+  $('#tgt-row').hidden = len !== 'custom';
+  if (len === 'custom' && document.activeElement !== $('#in-target')) $('#in-target').value = L.target || M0.target;
+  $('#in-target').disabled = !isHost; $$('#tgt-row [data-t]').forEach(b => { b.disabled = !isHost; });
   $$('#cpu-seg button').forEach(b => { b.classList.toggle('on', b.dataset.v === (L.cpu || 'normal')); b.disabled = !isHost; });
   $$('#mode-seg button').forEach(b => { b.classList.toggle('on', b.dataset.v === (L.mode || 'normal')); b.disabled = !isHost; });
   $('#mode-note').textContent = L.mode === 'lots' ? 'お店がなく、全マスが空き地から始まります' : '';
-  $('#len-note').textContent = `目標 ${yen(Math.round(M0.target * len / 100) * 100)}`;
+  $('#len-note').textContent = `目標 ${yen(lobbyTarget(L))}`;
   $$('[data-cpu]').forEach(b => b.onclick = () => { L.seats[+b.dataset.cpu] = cpuSeat(+b.dataset.cpu); lobbyChanged(); });
   $$('[data-rm]').forEach(b => b.onclick = () => {
     const i = +b.dataset.rm, st = L.seats[i];
@@ -229,7 +232,19 @@ $('#btn-copy').onclick = () => {
   navigator.clipboard?.writeText(url).then(() => toast('招待URLをコピーしました' + (turn ? '（通信設定つき）' : '')), () => toast(url, 5000));
 };
 $('#btn-start').onclick = () => startGame();
-$$('#len-seg button').forEach(b => b.onclick = () => { app.lobby.len = +b.dataset.v; LS.set('len', app.lobby.len); lobbyChanged(); });
+$$('#len-seg button').forEach(b => b.onclick = () => {
+  const v = b.dataset.v; app.lobby.len = v === 'custom' ? 'custom' : +v;
+  if (v === 'custom' && !app.lobby.target) app.lobby.target = MAPS.find(m => m.id === app.lobby.mapId).target;
+  LS.set('len', app.lobby.len); lobbyChanged();
+});
+// 目標金額を自分で決める（1000万〜9億9000万円、100万円単位）
+function setTarget(v) { v = Math.round(+v / 100) * 100; if (!(v >= 1000)) return; app.lobby.target = Math.min(99000, v); LS.set('target', app.lobby.target); lobbyChanged(); }
+$('#in-target').onchange = e => setTarget(e.target.value);
+$$('#tgt-row [data-t]').forEach(b => b.onclick = () => setTarget(b.dataset.t));
+function lobbyTarget(L) {
+  const M0 = MAPS.find(m => m.id === L.mapId);
+  return L.len === 'custom' ? (L.target || M0.target) : Math.round(M0.target * (L.len || 1) / 100) * 100;
+}
 $$('#cpu-seg button').forEach(b => b.onclick = () => { app.lobby.cpu = b.dataset.v; LS.set('cpu', app.lobby.cpu); lobbyChanged(); });
 $$('#mode-seg button').forEach(b => b.onclick = () => { app.lobby.mode = b.dataset.v; LS.set('mode', app.lobby.mode); lobbyChanged(); });
 
@@ -248,7 +263,7 @@ function startGame() {
   const seats = L.seats.map((st, i) => ({ ...st, seat: i })).filter(st => st.kind === 'human' || st.kind === 'cpu');
   const players = seats.map((st, k) => ({ name: st.name, avatar: st.avatar, color: COLORS[st.seat], bot: st.kind === 'cpu' }));
   const M0 = MAPS.find(m => m.id === L.mapId);
-  const s = E.newGame({ mapId: L.mapId, players, seed: (Math.random() * 2 ** 32) >>> 0, target: Math.round(M0.target * (L.len || 1) / 100) * 100, allLots: L.mode === 'lots' });
+  const s = E.newGame({ mapId: L.mapId, players, seed: (Math.random() * 2 ** 32) >>> 0, target: lobbyTarget(L), allLots: L.mode === 'lots' });
   s.seatTokens = seats.map(st => st.kind === 'human' ? st.token : null);
   // CPUの性格: 半分くらいは「株を買ってから増資」型
   const lv = L.cpu || 'normal';
@@ -517,6 +532,11 @@ function onGuestClose() {
 // ---------------- 描画キュー ----------------
 const board = new BoardView($('#board'), $('#board-wrap'));
 new ResizeObserver(() => board.fit()).observe($('#board-wrap'));
+board.enablePan();
+// 拡大ボタン（スマホ）
+$('#zoom-in').onclick = () => { board.setZoom(board.zoom * 1.3); };
+$('#zoom-out').onclick = () => { board.setZoom(board.zoom / 1.3); };
+$('#zoom-all').onclick = () => { if (board.zoom > 1.01) board.setZoom(1); else { board.userZoom = null; board.manual = false; board.applyView(); board.follow(board.disp[app.view?.cur ?? 0] ?? 0, true); } };
 function enqueue(snap) { app.queue.push(snap); pump(); }
 async function pump() {
   if (app.busy) return;
@@ -922,6 +942,7 @@ function reachable(s, first, from, left) {
 }
 // ボードのクリック・ホバー
 board.svg.addEventListener('click', e => {
+  if (board.dragged) { board.dragged = false; return; } // ドラッグで動かしたときはクリック扱いしない
   const t = e.target.closest('.tile'); if (!t) return;
   const i = +t.dataset.i;
   if (pickHandler && pickHandler.opts.includes(i)) { const h = pickHandler; h.onPick(i); return; }

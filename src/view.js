@@ -30,7 +30,8 @@ export const shortYen = n => {
 
 const SPECIAL_LABEL = { bank: '銀行', event: 'イベント', cardshop: 'カード', stockshop: '株屋', lucky: 'ラッキー', warp: 'ワープ' };
 const SPECIAL_COLOR = { bank: '#ffd166', event: '#c9b6ff', cardshop: '#9be7c4', stockshop: '#a7d8ff', lucky: '#b8f28a', warp: '#7fd6f5' };
-const WARP_COLORS = ['#7b5cff', '#ff5ca8', '#18b5a4', '#ff9f1c'];
+// ワープの組ごとの色（渦の絵の色相をずらす量と、線・枠の色、名前）
+const WARP_SET = [{ c: '#6b4cff', hue: 0, n: 'A' }, { c: '#ff3d9a', hue: 70, n: 'B' }, { c: '#0fae9c', hue: -95, n: 'C' }, { c: '#ff8a00', hue: 140, n: 'D' }];
 
 export class BoardView {
   constructor(svg, wrap) {
@@ -45,6 +46,9 @@ export class BoardView {
     const W = M.grid[0].length, H = M.grid.length;
     const pad = 24;
     this.vbW = W * TS + pad * 2 - (TS - TW); this.vbH = H * TS + pad * 2 - (TS - TW);
+    this.vb0 = { x: -pad, y: -pad, w: this.vbW, h: this.vbH };
+    this.cx = this.vb0.x + this.vbW / 2; this.cy = this.vb0.y + this.vbH / 2;
+    this.userZoom = null; this.manual = false;
     svg.setAttribute('viewBox', `${-pad} ${-pad} ${this.vbW} ${this.vbH}`);
     this.fit();
     const defs = el('defs', {}, svg);
@@ -66,9 +70,17 @@ export class BoardView {
     }));
 
     // ワープの組を同じ色の輪で示す
-    this.warpColor = {};
+    this.warpSet = {};
     let wk = 0;
-    s.sq.forEach((o, i) => { if (o.warp != null && o.warp > i) { const c = WARP_COLORS[wk++ % WARP_COLORS.length]; this.warpColor[i] = c; this.warpColor[o.warp] = c; } });
+    s.sq.forEach((o, i) => {
+      if (o.warp == null || o.warp < i) return;
+      const w = WARP_SET[wk++ % WARP_SET.length], a = s.sq[o.warp];
+      this.warpSet[i] = w; this.warpSet[o.warp] = w;
+      // 組をつなぐ細い点線（マスの下に、ゆるいカーブで）
+      const x1 = o.x * TS + TW / 2, y1 = o.y * TS + TW / 2, x2 = a.x * TS + TW / 2, y2 = a.y * TS + TW / 2;
+      const mx = (x1 + x2) / 2, my = (y1 + y2) / 2, dx = x2 - x1, dy = y2 - y1, L = Math.hypot(dx, dy) || 1, bend = Math.min(90, L * 0.18);
+      el('path', { d: `M ${x1} ${y1} Q ${mx - dy / L * bend} ${my + dx / L * bend} ${x2} ${y2}`, class: 'warp-link', stroke: w.c }, roads);
+    });
     this.gTiles = el('g', { class: 'tiles' }, svg);
     // 一方通行の矢印はマスの上に重ねる（マスのすき間は狭いので）
     const gArw = el('g', { class: 'oneways' }, svg);
@@ -146,18 +158,67 @@ export class BoardView {
       const col = o.t === 'check' ? MARKS.find(m => m.id === o.mark).color : SPECIAL_COLOR[o.t];
       el('rect', { width: TW, height: TW, rx: 16, fill: mix(col, '#ffffff', 0.35), filter: 'url(#sh)', class: 'tile-bg' }, g);
       el('rect', { x: 5, y: 5, width: TW - 10, height: TW - 10, rx: 12, fill: 'none', stroke: '#fff', 'stroke-width': 3, opacity: .8 }, g);
-      if (o.t === 'warp') el('rect', { x: 3, y: 3, width: TW - 6, height: TW - 6, rx: 14, fill: 'none', stroke: this.warpColor?.[i] || '#7b5cff', 'stroke-width': 7 }, g);
+      const ws = o.t === 'warp' ? (this.warpSet?.[i] || WARP_SET[0]) : null;
+      if (ws) el('rect', { x: 3, y: 3, width: TW - 6, height: TW - 6, rx: 14, fill: 'none', stroke: ws.c, 'stroke-width': 8 }, g);
       const icon = o.t === 'check' ? IMG.mark(o.mark) : IMG.sp(o.t);
-      el('image', { href: icon, x: 12, y: 4, width: 80, height: 72, preserveAspectRatio: 'xMidYMid meet' }, g);
+      const im = el('image', { href: icon, x: 12, y: 4, width: 80, height: 72, preserveAspectRatio: 'xMidYMid meet' }, g);
+      if (ws && ws.hue) im.setAttribute('style', `filter: hue-rotate(${ws.hue}deg) saturate(1.3)`);
       const t = el('text', { x: TW / 2, y: 97, class: 'tile-label' }, g);
-      t.textContent = o.t === 'check' ? MARKS.find(m => m.id === o.mark).name : SPECIAL_LABEL[o.t];
+      t.textContent = o.t === 'check' ? MARKS.find(m => m.id === o.mark).name : ws ? `ワープ${ws.n}` : SPECIAL_LABEL[o.t];
+      if (ws) { el('circle', { cx: TW - 16, cy: 16, r: 15, fill: ws.c, stroke: '#fff', 'stroke-width': 3 }, g); const b = el('text', { x: TW - 16, y: 22, class: 'warp-badge' }, g); b.textContent = ws.n; }
     }
   }
+  // ---- 拡大・スクロール（スマホでマスが小さすぎるとき自動で拡大し、手番のコマを追う） ----
   fit() {
     if (!this.vbW) return;
     const r = this.wrap.getBoundingClientRect();
-    const k = Math.min(r.width / this.vbW, r.height / this.vbH);
+    if (!r.width || !r.height) return;
+    const k0 = Math.min(r.width / this.vbW, r.height / this.vbH);
+    this.k0 = k0;
+    // 全体表示でマスが 34px 未満なら、マスが約 50px になるまで拡大（最大3倍）
+    this.autoZoom = TW * k0 < 34 ? Math.min(3, 50 / (TW * k0)) : 1;
+    this.applyView();
+  }
+  get zoom() { return this.userZoom ?? this.autoZoom ?? 1; }
+  applyView() {
+    if (!this.vb0 || !this.k0) return;
+    const r = this.wrap.getBoundingClientRect();
+    const z = Math.max(1, this.zoom), k = this.k0 * z;
     this.svg.classList.toggle('compact', TS * k < 78);
+    this.wrap.classList.toggle('zoomed', z > 1.01);
+    if (z <= 1.01) { this.svg.setAttribute('viewBox', `${this.vb0.x} ${this.vb0.y} ${this.vb0.w} ${this.vb0.h}`); return; }
+    const vw = r.width / k, vh = r.height / k, b = this.vb0;
+    const cl = (c, v, lo, len) => v >= len ? lo + (len - v) / 2 : Math.max(lo, Math.min(lo + len - v, c - v / 2));
+    this.svg.setAttribute('viewBox', `${cl(this.cx, vw, b.x, b.w)} ${cl(this.cy, vh, b.y, b.h)} ${vw} ${vh}`);
+  }
+  setZoom(z) { this.userZoom = Math.max(1, Math.min(4, z)); this.applyView(); }
+  // マス i が見えるように中心を動かす（なめらかに）
+  follow(i, force = false) {
+    if (!this.s || (this.manual && !force) || this.zoom <= 1.01) return;
+    const o = this.s.sq[i]; if (!o) return;
+    const tx = o.x * TS + TW / 2, ty = o.y * TS + TW / 2, sx = this.cx, sy = this.cy, t0 = performance.now(), dur = 220 / this.speed;
+    cancelAnimationFrame(this._raf);
+    const step = now => { const u = Math.min(1, (now - t0) / dur), e = u * (2 - u); this.cx = sx + (tx - sx) * e; this.cy = sy + (ty - sy) * e; this.applyView(); if (u < 1) this._raf = requestAnimationFrame(step); };
+    this._raf = requestAnimationFrame(step);
+  }
+  // ドラッグでスクロール・2本指で拡大縮小
+  enablePan() {
+    const ptr = new Map(); let last = null, pinch = null, moved = 0;
+    const svg = this.svg;
+    svg.addEventListener('pointerdown', e => { ptr.set(e.pointerId, [e.clientX, e.clientY]); moved = 0; this.dragged = false; if (ptr.size === 2) { const [a, b] = [...ptr.values()]; pinch = { d: Math.hypot(a[0] - b[0], a[1] - b[1]), z: this.zoom }; } last = [e.clientX, e.clientY]; });
+    svg.addEventListener('pointermove', e => {
+      if (!ptr.has(e.pointerId)) return;
+      ptr.set(e.pointerId, [e.clientX, e.clientY]);
+      if (ptr.size === 2 && pinch) { const [a, b] = [...ptr.values()]; const d = Math.hypot(a[0] - b[0], a[1] - b[1]); this.setZoom(pinch.z * d / pinch.d); this.manual = true; this.dragged = true; return; }
+      if (ptr.size !== 1 || this.zoom <= 1.01) return;
+      const dx = e.clientX - last[0], dy = e.clientY - last[1]; last = [e.clientX, e.clientY];
+      moved += Math.abs(dx) + Math.abs(dy);
+      if (moved < 6) return;
+      const k = this.k0 * this.zoom; this.cx -= dx / k; this.cy -= dy / k;
+      this.manual = true; this.dragged = true; this.applyView();
+    });
+    const up = e => { ptr.delete(e.pointerId); if (ptr.size < 2) pinch = null; };
+    svg.addEventListener('pointerup', up); svg.addEventListener('pointercancel', up); svg.addEventListener('pointerleave', up);
   }
   update(s) {
     this.s = s;
@@ -185,6 +246,7 @@ export class BoardView {
     if (n > 0) g.querySelector('text').textContent = n;
   }
   setCur(cur) {
+    if (this._curFollow !== cur) { this._curFollow = cur; this.manual = false; if (this.disp[cur] != null) this.follow(this.disp[cur]); }
     this.pawns.forEach((g, i) => g.classList.toggle('cur', i === cur));
     if (this.pawns[cur]) this.gPawns.appendChild(this.pawns[cur]);
   }
@@ -194,11 +256,13 @@ export class BoardView {
       g.style.transition = `opacity ${200 / this.speed}ms`; g.style.opacity = 0;
       await wait(220 / this.speed);
       this.disp[pid] = i; this.placeAll(false);
+      if (this.s && pid === this.s.cur) this.follow(i);
       g.style.transition = `opacity ${200 / this.speed}ms`; g.style.opacity = 1;
       await wait(220 / this.speed);
       return;
     }
     this.disp[pid] = i;
+    if (this.s && pid === this.s.cur) this.follow(i);
     this.placeAll(true);
     g.classList.remove('hop'); void g.getBBox(); g.classList.add('hop');
     await wait(200 / this.speed);

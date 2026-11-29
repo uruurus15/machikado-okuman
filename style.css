@@ -508,3 +508,37 @@ details.rebuild summary { cursor: pointer; color: var(--ink2); }
 /* 一方通行の矢印・ワープ */
 .oneway { fill: #ff8a3d; stroke: #fff; stroke-width: 4; stroke-linejoin: round; }
 .oneways { pointer-events: none; }
+.warp-link { fill: none; stroke-width: 7; stroke-dasharray: 3 14; stroke-linecap: round; opacity: .55; }
+.warp-badge { font-size: 19px; font-weight: 900; fill: #fff; text-anchor: middle; font-family: 'Dela Gothic One', sans-serif; }
+
+/* 拡大ボタン（拡大できる画面だけ） */
+.zoom-btns { position: absolute; right: 8px; bottom: 8px; display: none; flex-direction: column; gap: 6px; z-index: 3; }
+.zoom-btns button { width: 40px; height: 40px; border-radius: 12px; border: 0; background: rgba(255,255,255,.92); box-shadow: var(--sh2); font-weight: 900; font-size: 18px; color: var(--ink); }
+.zoom-btns #zoom-all { font-size: 12px; }
+@media (max-width: 980px) { .zoom-btns { display: flex; } #board { touch-action: none; } }
+
+/* スマホ: プレイヤーは1列4人の小さな札、盤面を大きく */
+@media (max-width: 700px) {
+  .hud { padding: 6px 6px 0; gap: 6px; }
+  .hud-right { gap: 4px; }
+  .hud-right .icon-btn { width: 36px; height: 36px; font-size: 15px; }
+  .round { padding: 2px 8px; font-size: 11px; }
+  .players { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
+  .pcard { flex-direction: column; align-items: center; gap: 2px; padding: 4px 3px 5px; border-radius: 12px; border-width: 2px; }
+  .pcard.cur::before { top: -11px; left: calc(50% - 5px); font-size: 10px; }
+  .pc-av { width: 34px; height: 34px; border-radius: 10px; }
+  .pc-lv { font-size: 9px; }
+  .pc-main { width: 100%; text-align: center; font-size: 10px; line-height: 1.25; }
+  .pc-name { font-size: 11px; }
+  .pc-name small { display: none; }
+  .pc-cash b { font-size: 11px; }
+  .pc-tot, .pc-cards, .pc-bar { display: none; }
+  .pc-row { justify-content: center; }
+  .pc-marks img { width: 12px; height: 12px; }
+  .game-main { padding: 6px; gap: 6px; }
+  .board-wrap { height: 60vh; max-height: none; min-height: 340px; border-radius: 16px; }
+}
+
+.tgt-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 6px 0 4px; font-size: 14px; font-weight: 700; }
+.tgt-row input { width: 110px; border: 2px solid var(--line); border-radius: 10px; padding: 6px 8px; font-size: 16px; font-weight: 800; }
+.tgt-chips { display: flex; gap: 4px; }
