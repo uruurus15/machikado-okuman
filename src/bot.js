@@ -88,7 +88,7 @@ export function botAction(s, pid) {
   const P = s.pend, p = s.players[pid];
   const cash = p.cash, sp = E.spendPower(s, pid);
   const hard = p.cpu === 'hard';
-  const reserve = hard ? Math.round(maxRentRisk(s, pid) * 0.8) : 0;
+  const reserve = hard ? Math.round(maxRentRisk(s, pid) * 0.2) : 0;
   const insiderStyle = p.style === 'insider';
   switch (P.type) {
     case 'pre': {
@@ -129,7 +129,8 @@ export function botAction(s, pid) {
     case 'invest': {
       if (cash < 150) return { t: 'no' };
       let best = P.opts[0], bv = -1;
-      for (const i of P.opts) { const o = s.sq[i]; const v = E.ownedInArea(s, o.area, pid) * 1000 + E.investRoom(s, i); if (v > bv) { bv = v; best = i; } }
+      // 増資先はどのエリアでも選べる: 持ち株が多いエリア（株価も上がる）→ 所有数が多いエリア → 余地の大きい店
+      for (const i of P.opts) { const o = s.sq[i]; const v = (insiderStyle || hard ? p.shares[o.area] * 2000 : 0) + E.ownedInArea(s, o.area, pid) * 1000 + E.investRoom(s, i); if (v > bv) { bv = v; best = i; } }
       const bo = s.sq[best];
       const insider = p.shares[bo.area] >= 10 || E.ownedInArea(s, bo.area, pid) >= 2;
       const amt = insiderStyle ? Math.min(RULES.investMaxOnce, E.investRoom(s, best), sp) : Math.min(RULES.investMaxOnce, E.investRoom(s, best), cash - (insider || hard ? 50 : 150) - reserve);

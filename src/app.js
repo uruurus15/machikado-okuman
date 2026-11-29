@@ -730,7 +730,7 @@ function renderAll(s) {
   const P = s.pend;
   const key = P ? `${P.id}:${P.type}:${P.type === 'auction' ? (P.actors.includes(app.me) && !(app.me in P.bids)) : P.actor}` : 'none';
   if (!(P && P.type === 'auction' && key === app._panelKey)) {
-    const big = !!(P && !s.over && BIG.has(P.type) && pendingActors(s).includes(app.me));
+    const big = !!(P && !s.over && !app.autoplay && BIG.has(P.type) && pendingActors(s).includes(app.me));
     $('#bigpop').hidden = !big;
     $('#bigpop').classList.toggle('auc', !!(P && P.type === 'auction'));
     if (big) {
@@ -1015,12 +1015,12 @@ function showRules() {
   <li><b>スタンプを集めて銀行へ</b>：太陽・月・星・花の4つのチェックポイントを通って銀行に着くと、サラリー（基本給＋レベル給＋持ち店価格の10%）がもらえてレベルアップ。</li>
   <li><b>お店を買う</b>：空いている店に止まると買えます。同じエリアの店をたくさん持つほど、買い物料と増資の上限がどんどん上がります。</li>
   <li><b>買い物料</b>：他人の店に止まると、持ち主に買い物料を払います。そのエリアの株を持っている人には配当（1株4%・最大20%）が銀行から出ます。</li>
-  <li><b>増資</b>：自分の店に止まると、同じエリアの自分の店に増資できます（1回999万円まで）。店価格・買い物料・株価が上がります。</li>
+  <li><b>増資</b>：自分の店に止まると、エリアに関係なく好きな自分の店に増資できます（1回999万円まで）。店価格・買い物料・株価が上がります。</li>
   <li><b>株</b>：株屋と銀行で売買できます（銀行は通過でもOK）。株価はエリアの店価格の合計で決まります。10株以上の大口売買は株価を±7%動かし、動いた後の値段で取引されます。同じターンに同じエリアの株を売り買い往復はできません。</li>
   <li><b>5倍買い</b>：他人の店に止まったら、店価格の5倍で奪えます（持ち主に3倍、2倍は銀行へ）。</li>
   <li><b>空き地</b>：コンビニ・料金ゲート・ライブハウス・ヘリポート・開運神社・居酒屋・不動産屋から建てられます。自分で止まると特殊能力、他人が止まると特殊な支払い。</li>
-  <li><b>イベント</b>：No.0X〜9X の3枚から1枚。どの番台も良いこと7・悪いこと3。</li>
-  <li><b>カード</b>：カードショップやイベントで入手。最大3枚、1ターン1枚まで。</li>
+  <li><b>イベント</b>：イベントマスか、チェックポイントにぴったり止まると発生。No.0X〜9X の3枚から1枚。どの番台も良いこと7・悪いこと3。</li>
+  <li><b>カード</b>：カードショップやイベントで入手。最大3枚、1ターン1枚まで。ショップの品ぞろえは4種類で、5ラウンドごとに入れ替わります（1つはセール）。のろのろ呪文は自分にも使えます。</li>
   <li><b>お金が足りないとき</b>：株を相場の90%で売り、それでも足りなければ店を競売（落札額の10%は銀行へ）。</li>
   <li><b>自主競売</b>：サイコロを振る前に、自分の店を競売に出せます（手数料なし・入札なしなら銀行が店価格で買い取り）。</li>
   <li><b>使えるお金</b>：店の購入・増資・5倍買いに使えるのは「現金＋株の90%」まで。</li>
@@ -1040,7 +1040,8 @@ function syncQuickBtns() {
 $('#btn-auto').onclick = () => {
   app.autoplay = !app.autoplay;
   toast(app.autoplay ? 'おまかせON：あなたの番はCPUが操作します（もう一度押すと戻ります）' : 'おまかせOFF：自分で操作します', 3000);
-  syncQuickBtns(); renderHud(app.view);
+  syncQuickBtns();
+  if (app.view && !app.busy) { app._panelKey = null; renderAll(app.view); } else if (app.view) renderHud(app.view);
   if (app.mode === 'guest') pump(); else scheduleBots();
 };
 $('#btn-speed').onclick = () => { app.speed = app.speed === 'fast' ? 'normal' : 'fast'; LS.set('speed', app.speed); syncQuickBtns(); toast(app.speed === 'fast' ? '演出: はやい' : '演出: ふつう'); };

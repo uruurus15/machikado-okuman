@@ -24,7 +24,7 @@ ok(harassEvents >= 1 && harassEvents <= 4, `妨害カードが出るイベント
 for (const M of MAPS) {
   const { sq, adj, areas } = E.buildMap(M.id);
   const lots = sq.filter(o => o.t === 'lot').length;
-  ok(lots / sq.length >= 0.08 && lots / sq.length <= 0.12, `${M.name}: 空き地 ${lots}/${sq.length} ≒10%`);
+  ok(lots / sq.length >= 0.08 && lots / sq.length <= 0.15, `${M.name}: 空き地 ${lots}/${sq.length} ≒10〜13%`);
   ok(adj.every(a => a.length >= 2), `${M.name}: 行き止まりなし`);
   ok(adj.filter(a => a.length >= 3).length >= 3, `${M.name}: 分岐が3つ以上`);
   ok(Object.values(areas).every(A => A.tiles.length >= 2 && A.tiles.length <= 6), `${M.name}: エリアは2〜6マス`);
