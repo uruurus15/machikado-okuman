@@ -133,7 +133,8 @@ export function isShopLike(o) { return o.t === 'shop' || (o.t === 'lot' && o.b =
 export function stockPrice(s, a) {
   const A = s.areas[a];
   let sum = 0;
-  for (const i of A.tiles) sum += s.sq[i].value;
+  // 全部空き地モードの空き地は、元の店価格（o.land）を下限に数える（株価1万円の抜け穴を防ぐ）
+  for (const i of A.tiles) { const o = s.sq[i]; sum += o.land ? Math.max(o.value, o.land) : o.value; }
   return Math.max(1, Math.round(sum * RULES.stockPriceK * A.rate));
 }
 // 売買の約定単価: 10株以上の大口は値動き後の価格（買いは上がった後、売りは下がった後）

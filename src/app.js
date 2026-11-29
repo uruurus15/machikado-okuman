@@ -133,7 +133,7 @@ function netSettings() {
 // ---------------- ロビー ----------------
 function defaultLobby() {
   return {
-    mapId: LS.get('map', 'hidamari'), speed: app.speed, len: LS.get('len', 1), cpu: LS.get('cpu', 'normal'),
+    mapId: LS.get('map', 'hidamari'), speed: app.speed, len: LS.get('len', 1), cpu: LS.get('cpu', 'normal'), mode: LS.get('mode', 'normal'),
     seats: [
       { kind: 'human', name: myName(), avatar: prof.avatar, token: app.token, online: true },
       ...[1, 2, 3].map(i => cpuSeat(i)),

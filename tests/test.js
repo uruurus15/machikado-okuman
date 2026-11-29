@@ -177,6 +177,8 @@ console.log('[rebuild / new cards / all lots]');
   // 全部空き地モード
   const s6 = E.newGame({ mapId: 'bayside', seed: 27, allLots: true, players: [{ name: 'A' }, { name: 'B' }] });
   ok(s6.sq.every(o => o.t !== 'shop'), '全部空き地: お店がない');
+  const sN = E.newGame({ mapId: 'bayside', seed: 27, players: [{ name: 'A' }, { name: 'B' }] });
+  ok(Object.keys(s6.areas).every(a => E.stockPrice(s6, a) >= E.stockPrice(sN, a) * 0.8), '全部空き地: 最初の株価は通常モードと同じくらい（1万円の抜け穴なし）');
   const l6 = s6.sq.find(o => o.t === 'lot' && o.land);
   ok(E.convCost(l6) === Math.round(l6.land * RULES.allLotsConv / 10) * 10 && E.buildCost(l6, 'gate') === 200, '全部空き地: コンビニは場所で値段が変わる');
   ok(landAt(s6, l6.i).ok && s6.pend && s6.pend.type === 'build', '全部空き地: 止まると建てられる');
