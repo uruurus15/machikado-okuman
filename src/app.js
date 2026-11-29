@@ -265,6 +265,8 @@ function beginGameView(s) {
   renderAll(app.view);
   bgmStart(s.mapId);
   $('#btn-emote').parentElement.hidden = app.mode === 'solo' || app.me < 0;
+  $('#btn-auto').hidden = app.me < 0;
+  syncQuickBtns();
 }
 
 // 状態を公開（ホスト/ソロ）：描画キューに積み、ゲストに送り、保存し、CPUを動かす
@@ -597,7 +599,19 @@ setInterval(() => {
 function autoAnswer(s) {
   const P = s.pend;
   if (!P || s.over || P.actor !== app.me || app.autoplay) return;
-  if (P.type === 'stock' && P.pass && prefs.skipPassStock) setTimeout(() => act({ t: 'done' }), 50);
+  if (P.type === 'stock' && P.pass && prefs.skipPassStock) { setTimeout(() => act({ t: 'done' }), 50); return; }
+  const p = s.players[app.me];
+  const later2 = (a, msg) => { if (app._autoAns === P.id) return; app._autoAns = P.id; if (msg) toast(msg); setTimeout(() => act(a), 600); };
+  if (P.type === 'cardshop') {
+    const cheapest = Math.min(...Object.values(CARDS).filter(c => c.shop).map(c => c.price));
+    if (p.cards.length >= RULES.maxCards) return later2({ t: 'no' }, 'カードが3枚あるのでカードショップは通過');
+    if (p.cash < cheapest) return later2({ t: 'no' }, 'お金が足りないのでカードショップは通過');
+  }
+  if (P.type === 'stock' && !P.bought) {
+    const has = Object.values(p.shares).some(n => n > 0);
+    const minPr = Math.min(...Object.keys(s.areas).map(a => E.stockPrice(s, a)));
+    if (!has && p.cash < minPr) return later2({ t: 'done' }, '株を買えるお金がないので通過');
+  }
 }
 
 // ---------------- 演出部品 ----------------
@@ -728,6 +742,7 @@ function renderHud(s) {
     if (p.coupon) badges.push('<span class="bd green">半額</span>');
     if (app.mode === 'host' && isOffline(i)) badges.push('<span class="bd red">切断</span>');
     if (p.bot) badges.push('<span class="bd">CPU</span>');
+    if (i === app.me && app.autoplay) badges.push('<span class="bd gold">おまかせ中</span>');
     return `<div class="pcard ${i === s.cur ? 'cur' : ''} ${i === app.me ? 'me' : ''}" data-p="${i}" style="--c:${p.color}">
       <div class="pc-av"><img src="${IMG.av(p.avatar)}"><span class="pc-lv">Lv${p.level}</span></div>
       <div class="pc-main">
@@ -987,6 +1002,18 @@ function showRules() {
 
 // ---------------- メニュー ----------------
 $('#btn-help').onclick = showRules;
+function syncQuickBtns() {
+  $('#btn-auto').classList.toggle('on', !!app.autoplay);
+  $('#btn-speed').classList.toggle('on', app.speed === 'fast');
+  $('#btn-speed').title = app.speed === 'fast' ? '演出: はやい（クリックでふつう）' : '演出: ふつう（クリックではやい）';
+}
+$('#btn-auto').onclick = () => {
+  app.autoplay = !app.autoplay;
+  toast(app.autoplay ? 'おまかせON：あなたの番はCPUが操作します（もう一度押すと戻ります）' : 'おまかせOFF：自分で操作します', 3000);
+  syncQuickBtns(); renderHud(app.view);
+  if (app.mode === 'guest') pump(); else scheduleBots();
+};
+$('#btn-speed').onclick = () => { app.speed = app.speed === 'fast' ? 'normal' : 'fast'; LS.set('speed', app.speed); syncQuickBtns(); toast(app.speed === 'fast' ? '演出: はやい' : '演出: ふつう'); };
 $('#btn-emote').onclick = e => {
   e.stopPropagation();
   const pop = $('#emote-pop');
@@ -1013,10 +1040,33 @@ $('#btn-menu').onclick = () => {
 };
 document.addEventListener('keydown', e => {
   if (e.target.matches?.('input, textarea')) return;
-  if (e.code === 'Space') {
-    const b = $('#btn-roll'); if (b && !$('#panel').classList.contains('locked')) { e.preventDefault(); b.click(); }
+  if (e.key === 'Escape' && !$('#modal').hidden && app.curModal && !app.curModal.sticky) { app.curModal.close(); return; }
+  const modalOpen = !$('#modal').hidden;
+  const panel = $('#panel'), locked = panel.classList.contains('locked');
+  // Space: サイコロ（とポップアップのOK） / Enter: 決定ボタン
+  if (e.code === 'Space' || e.key === 'Enter') {
+    const b = modalOpen ? $('#modal-box .btn.primary:not([disabled])')
+      : locked ? null
+      : e.code === 'Space' ? panel.querySelector('#btn-roll')
+      : (panel.querySelector('#btn-roll') || panel.querySelector('.btn.primary:not([disabled])'));
+    if (b) { e.preventDefault(); b.click(); }
+    return;
   }
-  if (e.key === 'Escape' && !$('#modal').hidden && app.curModal && !app.curModal.sticky) app.curModal.close();
+  if (modalOpen || locked) return;
+  // 1〜3: イベントのカード / 選択肢
+  if (/^[1-9]$/.test(e.key)) {
+    const cards = panel.querySelectorAll('.evcard, .bcard:not([disabled]), .ccard:not([disabled])');
+    const b = cards[+e.key - 1]; if (b) { e.preventDefault(); b.click(); }
+    return;
+  }
+  // 矢印キー: 分かれ道の方向
+  const DIR = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] }[e.key];
+  const P = app.view?.pend;
+  if (DIR && P?.type === 'dir' && P.actor === app.me) {
+    const me = app.view.players[app.me].pos, a = app.view.sq[me];
+    const to = P.opts.find(j => { const o = app.view.sq[j]; return Math.sign(o.x - a.x) === DIR[0] && Math.sign(o.y - a.y) === DIR[1]; });
+    if (to != null) { e.preventDefault(); act({ t: 'dir', to }); }
+  }
 });
 
 // ソロの途中再開

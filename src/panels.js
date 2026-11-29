@@ -128,7 +128,7 @@ const PANELS = {
     const p = s.players[me];
     root.appendChild(h(`<div>${head(`進む道を選んでください`, `残り <b class="big-n">${P.left}</b> 歩`)}
       <div class="pbtns col">${P.opts.map(j => `<button class="btn" data-dir="${j}">${DIRS(s, p.pos, j)}：${esc(s.sq[j].name || tileName(s, j))}</button>`).join('')}</div>
-      <div class="pnote small">ボードの光っているマスをクリックしても選べます。<br>マウスを乗せると止まれるマスが表示されます。</div></div>`));
+      <div class="pnote small">ボードの光っているマスのクリックや矢印キーでも選べます。<br>ボタンにマウスを乗せると止まれるマスが表示されます。</div></div>`));
     root.querySelectorAll('[data-dir]').forEach(b => {
       b.addEventListener('click', () => ctx.act({ t: 'dir', to: +b.dataset.dir }));
       b.addEventListener('mouseenter', () => ctx.previewDir(+b.dataset.dir));
@@ -265,7 +265,7 @@ const PANELS = {
   event(root, s, me, P, ctx) {
     root.appendChild(h(`<div>${head('イベント！ カードを1枚選んでください', '番号の10の位でジャンルがわかります。中身は開けてのお楽しみ')}
       <div class="evpick">${P.opts.map((no, k) => `<button class="evcard" data-k="${k}"><img class="ev-img" src="${IMG.evg(Math.floor(no / 10))}" alt=""><span class="ev-no">No.${Math.floor(no / 10)}<i>X</i></span><span class="ev-g">${EVENT_GROUPS[Math.floor(no / 10)]}</span></button>`).join('')}</div>
-      <div class="pnote small">どの番台も「良いこと7・悪いこと3」。9X は振れ幅が大きい！</div></div>`));
+      <div class="pnote small">どの番台も「良いこと7・悪いこと3」。9X は振れ幅が大きい！（1〜3キーでも選べます）</div></div>`));
     root.querySelectorAll('[data-k]').forEach(b => b.addEventListener('click', () => { b.classList.add('chosen'); ctx.act({ t: 'event', k: +b.dataset.k }); }));
   },
 

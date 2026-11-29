@@ -408,3 +408,6 @@ details.rebuild summary { cursor: pointer; color: var(--ink2); }
 .evcard { position: relative; justify-content: space-between; padding-top: 10px; }
 .ev-img { width: 78%; aspect-ratio: 1; object-fit: contain; filter: drop-shadow(0 3px 4px rgba(0,0,0,.35)); }
 .evshow.bad .evs-card { filter: grayscale(.5) drop-shadow(0 4px 6px rgba(0,0,0,.3)); }
+
+.icon-btn.txt { font-size: 15px; }
+.icon-btn.on { background: var(--pri); color: #fff; }
