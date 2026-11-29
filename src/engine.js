@@ -79,6 +79,7 @@ export function newGame({ mapId = 'hidamari', players, seed = Date.now() >>> 0, 
     q: [], pend: null, fx: [], log: [], over: null, seq: 0,
   };
   for (const a in areas) for (const p of s.players) p.shares[a] = 0;
+  restock(s);
   s.hist.push(s.players.map((p, i) => total(s, i)));
   s.phist = [Object.fromEntries(Object.keys(areas).map(a => [a, stockPrice(s, a)]))];
   s.q.push({ k: 'turnStart' });
@@ -87,6 +88,30 @@ export function newGame({ mapId = 'hidamari', players, seed = Date.now() >>> 0, 
 }
 
 const mapOf = s => MAPS.find(m => m.id === s.mapId);
+
+// ---------------- カードショップ（品ぞろえは RULES.shopEvery ラウンドごとに入れ替え） ----------------
+function restock(s) {
+  const pool = Object.keys(CARDS).filter(id => CARDS[id].shop || CARDS[id].rare);
+  const prev = s.shop ? s.shop.cards : [];
+  let cards;
+  for (let tries = 0; tries < 20; tries++) {
+    const bag = pool.slice(); cards = [];
+    while (cards.length < RULES.shopSize) {
+      // 珍しいカード（イベント限定品）は出にくい
+      const w = bag.map(id => CARDS[id].rare ? 1 : 3), tot = w.reduce((a, b) => a + b, 0);
+      let r = rnd(s) * tot, k = 0; while (r >= w[k]) r -= w[k++];
+      cards.push(bag.splice(k, 1)[0]);
+    }
+    if (cards.some(id => !prev.includes(id))) break;
+  }
+  cards.sort((a, b) => pool.indexOf(a) - pool.indexOf(b));
+  s.shop = { cards, sale: cards[ri(s, cards.length)], since: s.round };
+}
+export function shopCards(s) { return s.shop ? s.shop.cards : Object.keys(CARDS).filter(id => CARDS[id].shop); }
+export function cardPrice(s, id) {
+  const c = CARDS[id], base = c.price || c.rare || 0;
+  return s.shop && s.shop.sale === id ? Math.round(base * (1 - RULES.shopSale) / 10) * 10 : base;
+}
 
 // ---------------- 計算 ----------------
 export function areaSize(s, a) { return s.areas[a].tiles.length; }
@@ -134,6 +159,8 @@ export function maxValue(s, i) {
   return Math.round(base * (1 + CAP_MULT[n][c - 1]));
 }
 export function investRoom(s, i) { return Math.max(0, maxValue(s, i) - s.sq[i].value); }
+// 増資できる自分の店（どのエリアでも可）
+export function investOpts(s, pid) { return s.sq.filter(o => o.owner === pid && isShopLike(o) && investRoom(s, o.i) > 0).map(o => o.i); }
 
 export function rentOf(s, i, payer = -1) {
   const o = s.sq[i];
@@ -291,7 +318,8 @@ const TASK = {
     const pid = s.cur, p = s.players[pid], i = t.i, o = s.sq[i];
     fx(s, { t: 'land', p: pid, i });
     switch (o.t) {
-      case 'bank': case 'check': break; // enter で処理済み
+      case 'bank': break; // enter で処理済み
+      case 'check': // スタンプは enter で押した。止まったらイベントも
       case 'event': {
         const groups = []; while (groups.length < 3) { const g = ri(s, 10); if (!groups.includes(g)) groups.push(g); }
         groups.sort((a, b) => a - b);
@@ -316,7 +344,8 @@ const TASK = {
     s.turn++;
     s.cur = (s.cur + 1) % s.players.length;
     if (s.cur === 0) {
-      s.round++; (s.hist = s.hist || []).push(s.players.map((p, i) => total(s, i)));
+      s.round++;
+      if ((s.round - 1) % RULES.shopEvery === 0) { restock(s); fx(s, { t: 'restock', cards: s.shop.cards, sale: s.shop.sale }); log(s, 'カードショップの品ぞろえが変わった'); } (s.hist = s.hist || []).push(s.players.map((p, i) => total(s, i)));
       (s.phist = s.phist || []).push(Object.fromEntries(Object.keys(s.areas).map(a => [a, stockPrice(s, a)])));
       if (s.phist.length > 60) s.phist.shift();
     }
@@ -382,8 +411,8 @@ function landProperty(s, pid, i) {
   }
   if (o.owner === pid) {
     if (o.t === 'shop' || o.b === 'conv') {
-      const opts = s.areas[o.area].tiles.filter(j => s.sq[j].owner === pid && isShopLike(s.sq[j]) && investRoom(s, j) > 0);
-      if (opts.length && spendPower(s, pid) > 0) ask(s, { type: 'invest', actor: pid, opts });
+      const opts = investOpts(s, pid);
+      if (opts.length && spendPower(s, pid) > 0) ask(s, { type: 'invest', actor: pid, opts, here: i });
       if (o.b === 'conv') offerRebuild(s, pid, i);
       return;
     }
@@ -429,7 +458,7 @@ function ownLotAbility(s, pid, i) {
       ask(s, { type: 'warp', actor: pid, from: i });
       return;
     case 'gate': {
-      const opts = s.sq.filter(x => x.owner === pid && isShopLike(x) && investRoom(s, x.i) > 0).map(x => x.i);
+      const opts = investOpts(s, pid);
       if (opts.length && spendPower(s, pid) > 0) ask(s, { type: 'invest', actor: pid, opts, rebuild: i });
       else offerRebuild(s, pid, i);
       return;
@@ -557,7 +586,7 @@ function applyEvent(s, pid, no) {
       break; // 移動のみ（止まった効果はなし）
     }
     case 'freeInvest': {
-      const opts = s.sq.filter(o => o.owner === pid && isShopLike(o) && investRoom(s, o.i) > 0).map(o => o.i);
+      const opts = investOpts(s, pid);
       if (opts.length) ask(s, { type: 'freeInvest', actor: pid, opts, v: e.v });
       else gain(s, pid, Math.round(e.v / 2), '増資先がないので半額をもらった');
       break;
@@ -705,11 +734,12 @@ function handle(s, P, pid, p, a) {
     case 'cardshop': {
       if (a.t === 'no') { done(s); return; }
       const c = CARDS[a.id];
-      if (a.t !== 'cardBuy' || !c || !c.shop) return 'そのカードは売っていません';
+      if (a.t !== 'cardBuy' || !c || !shopCards(s).includes(a.id)) return 'そのカードは売っていません';
       if (p.cards.length >= RULES.maxCards) return 'カードは3枚までです';
-      if (p.cash < c.price) return 'お金が足りません';
-      p.cash -= c.price; p.cards.push(a.id);
-      fx(s, { t: 'card', p: pid, id: a.id, amt: c.price });
+      const price = cardPrice(s, a.id);
+      if (p.cash < price) return 'お金が足りません';
+      p.cash -= price; p.cards.push(a.id);
+      fx(s, { t: 'card', p: pid, id: a.id, amt: price });
       log(s, `${p.name}は「${c.name}」を買った`);
       s.pend = { ...P, id: ++s.seq };
       return;
@@ -855,9 +885,9 @@ function useCard(s, pid, a) {
       rateMul(s, a.a, id === 'boom' ? 1.1 : 0.9, CARDS[id].name); reask(); return;
     case 'close': case 'snail': {
       const q = s.players[a.p];
-      if (!q || a.p === pid) { p.cards.splice(k, 0, id); s.usedCard = false; return '相手を選んでください'; }
+      if (!q || (a.p === pid && id === 'close')) { p.cards.splice(k, 0, id); s.usedCard = false; return '相手を選んでください'; }
       if (id === 'close') { q.closedLeft = Math.max(q.closedLeft, 1); fx(s, { t: 'msg', text: `${q.name}の店が休業！` }); }
-      else { q.snail = true; fx(s, { t: 'msg', text: `${q.name}に のろのろ呪文！` }); }
+      else { q.snail = true; fx(s, { t: 'msg', text: a.p === pid ? `${q.name}は のろのろ呪文で慎重に進む` : `${q.name}に のろのろ呪文！` }); }
       reask(); return;
     }
   }
@@ -867,7 +897,7 @@ function stockAction(s, P, pid, p, a) {
   if (a.t === 'no' || a.t === 'done') {
     s.pend = null;
     if (P.investAfter) {
-      const opts = s.sq.filter(o => o.owner === pid && isShopLike(o) && investRoom(s, o.i) > 0).map(o => o.i);
+      const opts = investOpts(s, pid);
       if (opts.length && spendPower(s, pid) > 0) ask(s, { type: 'invest', actor: pid, opts });
     }
     return;

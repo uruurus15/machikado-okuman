@@ -181,7 +181,8 @@ export function botAction(s, pid) {
     }
     case 'cardshop': {
       if (p.cards.length < RULES.maxCards && cash > 900) {
-        const opts = ['double', 'wild', 'high', 'coupon'].filter(id => CARDS[id].price < cash - 600);
+        const want = ['double', 'wild', 'high', 'coupon', 'pick', 'boom', 'bonus'];
+        const opts = E.shopCards(s).filter(id => want.includes(id) && E.cardPrice(s, id) < cash - 600);
         if (opts.length) return { t: 'cardBuy', id: opts[Math.floor(rng(s) * opts.length)] };
       }
       return { t: 'no' };

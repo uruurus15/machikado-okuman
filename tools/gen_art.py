@@ -95,6 +95,11 @@ ICONS = {
     'a_onsen_e': 'a small retro game hall with a shooting gallery and a ping-pong table',
     'a_onsen_g': 'a small tea room in a bamboo grove with a stone lantern',
     'a_onsen_d': 'a small ropeway station with a red cable car going up a snowy mountain',
+    'a_onsen_k': 'a small steaming onsen egg stand with eggs in a bamboo basket over hot spring vapor',
+    'a_hidamari_i': 'a small crepe stand in a town square with a flower clock',
+    'a_hidamari_j': 'a small cafe at the foot of a cute clock tower',
+    'a_bayside_k': 'a small takoyaki food stall on a wooden pier with paper lanterns',
+    'a_bayside_l': 'a small yacht harbor shop with a white sailboat and a life ring',
     # カード
     'c_double': 'two cute white dice bouncing together with motion sparkles',
     'c_slow': 'a wobbly sleepy dice with a snail on top',

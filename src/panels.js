@@ -169,9 +169,11 @@ const PANELS = {
 
   invest(root, s, me, P, ctx) {
     const p = s.players[me];
-    let sel = P.opts.slice().sort((a, b) => E.investRoom(s, b) - E.investRoom(s, a))[0];
-    const box = h(`<div>${head('増資しますか？', '店価格が上がると買い物料と株価が上がります')}
-      <div class="ilist">${P.opts.map(i => { const o = s.sq[i]; return `<button class="irow" data-i="${i}" style="--ac:${s.areas[o.area].color}"><b>${esc(o.name)}</b><span>${yen(o.value)} / 上限 ${yen(E.maxValue(s, i))}</span></button>`; }).join('')}</div>
+    // 止まった店を先頭に、あとは増資の余地が大きい順
+    const order = P.opts.slice().sort((a, b) => (b === P.here) - (a === P.here) || E.investRoom(s, b) - E.investRoom(s, a));
+    let sel = order[0];
+    const box = h(`<div>${head('増資しますか？', '自分の店ならどれでも増資できます（ボードのマスでも選べます）')}
+      <div class="ilist">${order.map(i => { const o = s.sq[i]; return `<button class="irow" data-i="${i}" style="--ac:${s.areas[o.area].color}"><b>${esc(o.name)}${i === P.here ? ' <small class="here">止まった店</small>' : ''}</b><span>${yen(o.value)} / 上限 ${yen(E.maxValue(s, i))}</span></button>`; }).join('')}</div>
       <div class="islider"><input type="range" id="inv-r" min="0" step="10"><div class="inv-v"><b id="inv-v"></b></div></div>
       <div class="quick" id="inv-q"></div>
       <div class="pnote" id="inv-prev"></div>
@@ -259,10 +261,11 @@ const PANELS = {
 
   cardshop(root, s, me, P, ctx) {
     const p = s.players[me];
-    const items = Object.entries(CARDS).filter(([, c]) => c.shop);
-    root.appendChild(h(`<div>${head('カードショップ', `所持 ${p.cards.length}/${RULES.maxCards}枚 ・ 現金 ${yen(p.cash)}`)}
-      <div class="cgrid">${items.map(([id, c]) => `<button class="ccard" data-c="${id}" ${p.cards.length >= RULES.maxCards || p.cash < c.price ? 'disabled' : ''}>
-        <img src="${IMG.card(id)}"><div class="cc-n">${c.name}</div><div class="cc-d">${c.desc}</div><div class="cc-p">${yen(c.price)}</div></button>`).join('')}</div>
+    const items = E.shopCards(s).map(id => [id, CARDS[id], E.cardPrice(s, id)]);
+    const left = s.shop ? RULES.shopEvery - (s.round - s.shop.since) : 0;
+    root.appendChild(h(`<div>${head('カードショップ', `所持 ${p.cards.length}/${RULES.maxCards}枚 ・ 現金 ${yen(p.cash)}${left > 0 ? ` ・ 入れ替えまであと${left}ラウンド` : ''}`)}
+      <div class="cgrid">${items.map(([id, c, pr]) => `<button class="ccard ${s.shop?.sale === id ? 'sale' : ''} ${c.rare ? 'rare' : ''}" data-c="${id}" ${p.cards.length >= RULES.maxCards || p.cash < pr ? 'disabled' : ''}>
+        ${s.shop?.sale === id ? '<span class="cc-tag">セール</span>' : c.rare ? '<span class="cc-tag r">めずらしい</span>' : ''}<img src="${IMG.card(id)}"><div class="cc-n">${c.name}</div><div class="cc-d">${c.desc}</div><div class="cc-p">${pr !== (c.price || c.rare) ? `<s>${yen(c.price || c.rare)}</s> ` : ''}${yen(pr)}</div></button>`).join('')}</div>
       ${btns(B({ t: 'no' }, '店を出る', 'primary'))}</div>`));
     root.querySelectorAll('[data-c]').forEach(b => b.addEventListener('click', () => ctx.act({ t: 'cardBuy', id: b.dataset.c })));
     wire(root, ctx);
@@ -377,6 +380,6 @@ function cardNeeds(s, me, id) {
   }
   if (id === 'pick') return { q: '何の目で進む？', opts: [1, 2, 3, 4, 5, 6].map(v => ({ v: { v }, label: String(v) })) };
   if (id === 'boom' || id === 'crash') return { q: 'どのエリア？', opts: Object.keys(s.areas).map(a => ({ v: { a }, label: s.areas[a].name, style: `border-color:${s.areas[a].color}` })) };
-  if (id === 'close' || id === 'snail') return { q: 'だれに使う？', opts: s.players.filter(q => q.i !== me).map(q => ({ v: { p: q.i }, label: esc(q.name), style: `border-color:${q.color}` })) };
+  if (id === 'close' || id === 'snail') return { q: 'だれに使う？', opts: s.players.filter(q => q.i !== me || id === 'snail').map(q => ({ v: { p: q.i }, label: q.i === me ? '自分（1〜2マスだけ進む）' : esc(q.name), style: `border-color:${q.color}` })) };
   return null;
 }

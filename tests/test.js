@@ -88,6 +88,49 @@ console.log('[bankrupt]');
   ok(E.dispatch(s, 1, { t: 'roll' }).ok === false, '終了後は操作できない');
 }
 
+// --- 1d. ユーザー指定の改善（増資・スタンプのイベント・のろのろ自分・ショップ入れ替え） ---
+console.log('[feedback rules]');
+{
+  const landAt = (s, i) => { s.players[0].pos = i; s.cur = 0; s.pend = { id: 980 + i, type: 'dir', actor: 0, opts: [i], left: 0 }; s.mv = { left: 0, total: 0 }; return E.dispatch(s, 0, { t: 'dir', to: i }); };
+  // 自分の店に止まると、別エリアの自分の店にも増資できる
+  const s = E.newGame({ mapId: 'hidamari', seed: 11, players: [{ name: 'A' }, { name: 'B' }] });
+  const [a1, a2] = Object.keys(s.areas);
+  const x = s.sq.find(o => o.area === a1 && o.t === 'shop'), y = s.sq.find(o => o.area === a2 && o.t === 'shop');
+  x.owner = 0; y.owner = 0; s.players[0].cash = 3000;
+  ok(landAt(s, x.i).ok, '自分の店に止まれる');
+  ok(s.pend && s.pend.type === 'invest' && s.pend.opts.includes(y.i) && s.pend.here === x.i, '増資は別エリアの自分の店も選べる');
+  ok(E.dispatch(s, 0, { t: 'invest', i: y.i, amt: 30 }).ok && y.value === y.base + 30, '別エリアの店に増資できる');
+  // チェックポイントにぴったり止まるとイベント
+  const s2 = E.newGame({ mapId: 'bayside', seed: 12, players: [{ name: 'A' }, { name: 'B' }] });
+  const ck = s2.sq.find(o => o.t === 'check');
+  ok(landAt(s2, ck.i).ok && s2.pend && s2.pend.type === 'event', 'チェックポイントに止まるとイベント');
+  // のろのろ呪文は自分にも使える（臨時休業令は自分に使えない）
+  const s3 = E.newGame({ mapId: 'onsen', seed: 13, players: [{ name: 'A' }, { name: 'B' }] });
+  s3.players[0].cards = ['snail', 'close'];
+  ok(!E.dispatch(s3, 0, { t: 'card', id: 'close', p: 0 }).ok, '臨時休業令は自分に使えない');
+  ok(E.dispatch(s3, 0, { t: 'card', id: 'snail', p: 0 }).ok && s3.players[0].snail, 'のろのろ呪文を自分に使える');
+  ok(E.dispatch(s3, 0, { t: 'roll' }).ok && s3.log.some(l => /サイコロ: [12]$/.test(l)), '自分にのろのろ → 出目1〜2');
+  // カードショップ: 4種類、5ラウンドごとに入れ替え、売っていないカードは買えない
+  const s4 = E.newGame({ mapId: 'hidamari', seed: 14, players: [{ name: 'A' }, { name: 'B' }, { name: 'C' }, { name: 'D' }].map(p => ({ ...p, bot: true })) });
+  const since = new Set(), lineups = new Set();
+  while (!s4.over && s4.round <= 16) {
+    since.add(s4.shop.since); lineups.add(s4.shop.cards.join());
+    ok(s4.shop.cards.length === RULES.shopSize && new Set(s4.shop.cards).size === RULES.shopSize && s4.shop.cards.includes(s4.shop.sale), 'ショップは4種類・セールはその中');
+    ok(s4.shop.cards.every(id => !CARDS[id].harass), '妨害カードはショップに並ばない');
+    const pid = pendingActors(s4)[0];
+    const r = E.dispatch(s4, pid, botAction(s4, pid));
+    if (!r.ok) E.dispatch(s4, pid, { pre: { t: 'roll' }, stock: { t: 'done' }, auction: { t: 'bid', amt: 0 }, event: { t: 'event', k: 0 }, liquidate: { t: 'auto' } }[s4.pend.type] || { t: 'no' });
+  }
+  ok([...since].every(r => (r - 1) % RULES.shopEvery === 0) && since.size >= 3, `品ぞろえは${RULES.shopEvery}ラウンドごとに入れ替わる (${[...since]})`);
+  ok(lineups.size >= 2, '品ぞろえが実際に変わる');
+  const off = Object.keys(CARDS).find(id => CARDS[id].shop && !s4.shop.cards.includes(id));
+  s4.players[s4.cur].cash = 9999; s4.players[s4.cur].cards = [];
+  s4.pend = { id: 970, type: 'cardshop', actor: s4.cur };
+  if (off) ok(!E.dispatch(s4, s4.cur, { t: 'cardBuy', id: off }).ok, '並んでいないカードは買えない');
+  const sale = s4.shop.sale, c0 = s4.players[s4.cur].cash;
+  ok(E.dispatch(s4, s4.cur, { t: 'cardBuy', id: sale }).ok && c0 - s4.players[s4.cur].cash === E.cardPrice(s4, sale) && E.cardPrice(s4, sale) < (CARDS[sale].price || CARDS[sale].rare), 'セール品は割引価格で買える');
+}
+
 // --- 2. 自動対戦 ---
 function play(mapId, seed, nPlayers = 4, opts = {}) {
   const s = E.newGame({ mapId, seed, players: Array.from({ length: nPlayers }, (_, i) => ({ name: 'B' + i, bot: true })) });

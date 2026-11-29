@@ -295,7 +295,12 @@ function act(a) {
   }
   doAct(app.me, a);
 }
-function lockPanel() { $('#panel').classList.add('locked'); }
+function lockPanel() { setLocked(true); }
+function setLocked(on) { for (const el of [$('#panel'), $('#bigpop-box')]) el.classList.toggle('locked', on); }
+// 競売の入札・イベントの選択は画面中央の大きなポップアップで出す
+const BIG = new Set(['event', 'auction']);
+const bigOpen = () => !$('#bigpop').hidden;
+const activePanel = () => bigOpen() ? $('#bigpop-box') : $('#panel');
 function doAct(pid, a) {
   const s = app.s;
   if (!s || s.over) return;
@@ -466,7 +471,7 @@ function onGuestData(d) {
   }
   if (d.t === 'full') { toast('満員でした'); leaveToTitle(); return; }
   if (d.t === 'kicked') { toast('ホストに外されました'); leaveToTitle(); return; }
-  if (d.t === 'err') { toast(d.err); $('#panel').classList.remove('locked'); return; }
+  if (d.t === 'err') { toast(d.err); setLocked(false); return; }
   if (d.t === 'emote') { showEmote(d.p, d.k); return; }
   if (d.t === 'state') {
     const first = !app.s;
@@ -503,7 +508,7 @@ async function pump() {
       const hidden = document.hidden;
       const skip = app.queue.length > 3 || hidden;
       const next = app.queue.shift();
-      if (next.fx?.length) $('#panel').classList.add('locked');
+      if (next.fx?.length) setLocked(true);
       if (!skip) await animate(next.fx || [], next);
       // ホストが裏タブでも、ゲストの演出と歩調を合わせるため演出ぶんの時間は待つ
       else if (hidden && app.mode === 'host' && app.queue.length <= 3) await new Promise(r => later(r, fxDuration(next.fx || []) / spd()));
@@ -526,7 +531,7 @@ async function pump() {
 }
 
 function fxDuration(fx) {
-  const T = { dice: 1250, step: 200, warp: 450, land: 150, cash: 260, pay: 420, mark: 500, levelup: 1650, buy: 500, invest: 450, fivex: 1650, auction: 1150, sold: 1550, stockBuy: 300, stockSell: 300, event: 2000, card: 300, usecard: 1150, msg: 1050 };
+  const T = { restock: 1900, dice: 1250, step: 200, warp: 450, land: 150, cash: 260, pay: 420, mark: 500, levelup: 1650, buy: 500, invest: 450, fivex: 1650, auction: 1150, sold: 1550, stockBuy: 300, stockSell: 300, event: 2000, card: 300, usecard: 1150, msg: 1050 };
   return fx.reduce((t, f) => t + (T[f.t] || 0), 0) + 600;
 }
 async function animate(fx, ns) {
@@ -558,6 +563,7 @@ async function animate(fx, ns) {
       case 'uncard': toast(`${esc(ns.players[f.p].name)}は「${esc(CARDS[f.id].name)}」をなくした`); break;
       case 'usecard': sfx.event(); await banner(`<img class="bn-card" src="${IMG.card(f.id)}"><div>${esc(ns.players[f.p].name)}が「${esc(CARDS[f.id].name)}」を使った</div>`, 1000); break;
       case 'msg': await banner(`<div>${esc(f.text)}</div>`, 900); break;
+      case 'restock': sfx.coin(); await banner(`<div class="bn-big">カードショップ入荷！</div><div>品ぞろえが変わりました（${RULES.shopEvery}ラウンドごと）</div><div class="bn-cards">${f.cards.map(id => `<span class="${id === f.sale ? 'sale' : ''}"><img src="${IMG.card(id)}"><small>${esc(CARDS[id].name)}${id === f.sale ? '<b>セール</b>' : ''}</small></span>`).join('')}</div>`, 1900, 'gold'); break;
       case 'value': board.paintTile(ns, f.i); board.flash(f.i); break;
       case 'over': break;
     }
@@ -582,7 +588,7 @@ function fuzzTick() {
   const cf = $('#cf-y'); if (cf && !$('#modal').hidden) { cf.click(); return; }
   if (!$('#modal').hidden && app.curModal && !app.curModal.sticky) app.curModal.close();
   if (Math.random() < 0.1) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
-  const panel = $('#panel');
+  const panel = activePanel();
   panel.querySelectorAll('input[type=range]').forEach(r => { r.value = Math.floor(Math.random() * (+r.max || 1)); r.dispatchEvent(new Event('input')); });
   panel.querySelectorAll('input[type=number]').forEach(r => { r.value = Math.round((+r.min || 0) + Math.random() * ((+r.max || 100) - (+r.min || 0))); });
   const cands = [...panel.querySelectorAll('button:not([disabled]), summary')].filter(b => !b.closest('.locked'));
@@ -603,7 +609,7 @@ function autoAnswer(s) {
   const p = s.players[app.me];
   const later2 = (a, msg) => { if (app._autoAns === P.id) return; app._autoAns = P.id; if (msg) toast(msg); setTimeout(() => act(a), 600); };
   if (P.type === 'cardshop') {
-    const cheapest = Math.min(...Object.values(CARDS).filter(c => c.shop).map(c => c.price));
+    const cheapest = Math.min(...E.shopCards(s).map(id => E.cardPrice(s, id)));
     if (p.cards.length >= RULES.maxCards) return later2({ t: 'no' }, 'カードが3枚あるのでカードショップは通過');
     if (p.cash < cheapest) return later2({ t: 'no' }, 'お金が足りないのでカードショップは通過');
   }
@@ -723,9 +729,21 @@ function renderAll(s) {
   // 競売の入札中は、他の人の入札で自分の入力欄を作り直さない
   const P = s.pend;
   const key = P ? `${P.id}:${P.type}:${P.type === 'auction' ? (P.actors.includes(app.me) && !(app.me in P.bids)) : P.actor}` : 'none';
-  if (!(P && P.type === 'auction' && key === app._panelKey)) renderPanel($('#panel'), s, app.me, panelCtx);
+  if (!(P && P.type === 'auction' && key === app._panelKey)) {
+    const big = !!(P && !s.over && BIG.has(P.type) && pendingActors(s).includes(app.me));
+    $('#bigpop').hidden = !big;
+    $('#bigpop').classList.toggle('auc', !!(P && P.type === 'auction'));
+    if (big) {
+      $('#bigpop-box').innerHTML = '';
+      renderPanel($('#bigpop-box'), s, app.me, panelCtx);
+      $('#panel').innerHTML = `<div class="wait"><div class="wait-t">${P.type === 'auction' ? '競売に入札してください' : 'イベントを選んでください'}</div></div>`;
+    } else {
+      $('#bigpop-box').innerHTML = '';
+      renderPanel($('#panel'), s, app.me, panelCtx);
+    }
+  }
   app._panelKey = key;
-  $('#panel').classList.remove('locked');
+  setLocked(false);
   renderTabs(s);
   board.setCur(s.cur);
   $('#round').innerHTML = `<b>${s.round}</b>ラウンド<br><small>目標 ${yen(s.target)}</small>`;
@@ -887,7 +905,7 @@ function tileText(s, i) {
   }
   const D = {
     bank: 'スタンプ4つで来るとサラリー＆レベルアップ。通過でも株が買え、止まると売買と好きな店への増資ができます。目標金額で到着すれば勝利！',
-    check: '通過するだけでスタンプを押せます。',
+    check: '通過するだけでスタンプを押せます。ぴったり止まるとイベントも起きます。',
     event: '止まるとイベント。3枚から1枚選びます（10の位だけ見えます）。',
     cardshop: '止まるとカードを買えます（最大3枚）。',
     stockshop: '止まると株の売買ができます。',
@@ -1054,7 +1072,7 @@ document.addEventListener('keydown', e => {
   if (e.target.matches?.('input, textarea')) return;
   if (e.key === 'Escape' && !$('#modal').hidden && app.curModal && !app.curModal.sticky) { app.curModal.close(); return; }
   const modalOpen = !$('#modal').hidden;
-  const panel = $('#panel'), locked = panel.classList.contains('locked');
+  const panel = activePanel(), locked = panel.classList.contains('locked');
   // Space: サイコロ（とポップアップのOK） / Enter: 決定ボタン
   if (e.code === 'Space' || e.key === 'Enter') {
     const b = modalOpen ? $('#modal-box .btn.primary:not([disabled])')
