@@ -1196,12 +1196,17 @@ $('#btn-menu').onclick = () => {
     <label class="frm">演出の速さ <span class="seg" id="mn-speed"><button data-v="normal">ふつう</button><button data-v="fast">はやい</button></span></label>
     <label class="frm">音量 <input type="range" id="mn-vol" min="0" max="1" step="0.05" value="${audio.vol}"></label>
     <label class="frm"><input type="checkbox" id="mn-bgm" ${audio.bgm ? 'checked' : ''}> BGM</label>
+    <label class="frm">画面の明るさ <span class="seg" id="mn-theme"><button data-v="bright">あかるい</button><button data-v="soft">やさしい</button><button data-v="dark">ダーク</button></span></label>
     ${app.mode === 'host' && app.code ? `<p>部屋コード <b>${app.code}</b></p>` : ''}
     <div class="pbtns"><button class="btn" data-close>閉じる</button><button class="btn danger" id="mn-quit">タイトルへ戻る</button></div></div>`);
   const seg = $('#mn-speed');
   const upd = () => seg.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.v === app.speed));
   seg.querySelectorAll('button').forEach(b => b.onclick = e => { e.preventDefault(); app.speed = b.dataset.v; LS.set('speed', app.speed); upd(); });
   upd();
+  const tseg = $('#mn-theme');
+  const tupd = () => tseg.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.v === app.theme));
+  tseg.querySelectorAll('button').forEach(b => b.onclick = e => { e.preventDefault(); setTheme(b.dataset.v); tupd(); });
+  tupd();
   $('#mn-vol').oninput = e => audio.setVol(+e.target.value);
   $('#mn-bgm').onchange = e => audio.setBgm(e.target.checked);
   $('#mn-quit').onclick = () => confirmBox('タイトルに戻りますか？' + (app.mode === 'host' ? '<br>（ホストが抜けるとゲームが止まります。「前回の続きから」で再開できます）' : ''), () => { m.close(); leaveToTitle(); });
@@ -1236,6 +1241,15 @@ document.addEventListener('keydown', e => {
     if (to != null) { e.preventDefault(); act({ t: 'dir', to }); }
   }
 });
+
+// 画面の明るさ（標準は目にやさしい落ち着いた色）
+function setTheme(v) {
+  app.theme = ['bright', 'soft', 'dark'].includes(v) ? v : 'soft';
+  LS.set('theme', app.theme);
+  document.documentElement.classList.toggle('theme-bright', app.theme === 'bright');
+  document.documentElement.classList.toggle('theme-dark', app.theme === 'dark');
+}
+setTheme(LS.get('theme', 'soft'));
 
 // ソロの途中再開
 (() => {
